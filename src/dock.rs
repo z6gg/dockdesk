@@ -1260,7 +1260,9 @@ impl Dock {
         self.paint(cx, dt);
         if self.vis.to == 0.0 && self.vis.rest() {
             unsafe {
+                crate::LEAVING.set(true);
                 let _ = ShowWindow(self.surf.h, SW_HIDE);
+                crate::LEAVING.set(false);
             }
         }
         mv

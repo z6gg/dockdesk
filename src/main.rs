@@ -152,6 +152,8 @@ thread_local! {
     static CUR: Cell<PCWSTR> = const { Cell::new(IDC_ARROW) };
     static AT: Cell<POINT> = const { Cell::new(POINT { x: 0, y: 0 }) };
     static TYPING: Cell<bool> = const { Cell::new(false) };
+    // set while the dock itself hides its window
+    pub static LEAVING: Cell<bool> = const { Cell::new(false) };
     // things with a message loop of their own, run when nothing is borrowed
     static LATER: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(vec![]) };
 }
@@ -285,6 +287,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             if p.flags.0 & SWP_NOZORDER.0 == 0 {
                 p.hwndInsertAfter = HWND_BOTTOM;
             }
+            // Show desktop hides what belongs to the desktop too
+            if !LEAVING.get() {
+                p.flags.0 &= !SWP_HIDEWINDOW.0;
+            }
+        }
+        WM_SHOWWINDOW if k == DOCK && w.0 == 0 && l.0 != 0 && !LEAVING.get() => return LRESULT(0),
+        WM_WINDOWPOSCHANGED if k == DOCK && !LEAVING.get() && (*(l.0 as *const WINDOWPOS)).flags.0 & SWP_HIDEWINDOW.0 != 0 => {
+            let _ = ShowWindowAsync(h, SW_SHOWNA);
         }
         // for tests: an ordinary window is brought back to the screen otherwise
         WM_WINDOWPOSCHANGING if framed && quiet() => {
