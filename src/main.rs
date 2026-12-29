@@ -1132,13 +1132,14 @@ impl App {
         TYPING.set(typing);
         let mut veiled = false;
         if let Some(v) = &mut self.veil {
-            v.t += dt;
+            v.t += dt.min(0.02);
             veiled = true;
             if v.t > 0.05 && !v.done {
                 v.done = true;
                 desk::toggle(v.show);
             }
-            if v.t > 0.22 {
+            // Explorer needs a while to draw its icons again
+            if v.t > if v.show { 0.45 } else { 0.18 } {
                 v.k.to = 0.0;
                 veiled = v.k.step(dt, 9.0);
                 v.surf.fade(v.k.x.clamp(0.0, 1.0));
@@ -1263,10 +1264,10 @@ fn start() -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    let old = desk::reg_str(windows::Win32::System::Registry::HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", "DockDesk").is_none();
+    let old = desk::reg_str(windows::Win32::System::Registry::HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", "Nook").is_some();
     let first = !cfg::dir().join("config.json").exists();
     let cfg = Cfg::load();
-    if first || old && cfg.auto {
+    if first || old {
         desk::autostart(cfg.auto);
     }
     let main = window(MAIN, WS_POPUP, WS_EX_TOOLWINDOW, 0, 0, 0, 0, None)?;

@@ -49,6 +49,8 @@ pub fn autostart(on: bool) {
     }
     let run = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     unsafe {
+        // from when it was called Nook
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, run, w!("Nook"));
         if on {
             let v = HSTRING::from(format!("\"{}\"", exe().display()));
             let _ = RegSetKeyValueW(HKEY_CURRENT_USER, run, w!("DockDesk"), REG_SZ.0, Some(v.as_ptr() as _), (v.len() as u32 + 1) * 2);
