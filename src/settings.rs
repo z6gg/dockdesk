@@ -579,7 +579,11 @@ impl Settings {
                             k.label("Ready Made");
                         }
                         for (n, q) in if k.on("Profiles") { ready() } else { vec![] } {
-                            let set = q.style();
+                            let mut set = q.style();
+                            // where the name goes isn't part of these
+                            if let Some(s) = set.as_object_mut() {
+                                s.retain(|k, _| !k.starts_with("name_"));
+                            }
                             let on = look.wears(&set);
                             if let Some(b) = k.row(n, if on { "In Use" } else { "" }) {
                                 if !on && k.push(n, b, b.right(), "Use").0 {

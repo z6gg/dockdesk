@@ -930,19 +930,22 @@ impl Dock {
         (self.w.to, self.h.to) = (w, h);
         (self.x.to, self.y.to) = ((px - self.org.0 as f32) / self.s, (py - self.org.1 as f32) / self.s);
         if pos.is_none() {
-            // the first time: at the bottom, in the middle; others go somewhere above
-            let a = self.area();
-            let up = cx.cfg.at as f32 * (h + 40.0);
-            (self.x.to, self.y.to) = (a.x + (a.w - w) / 2.0, (a.bottom() - h - cx.cfg.margin - up).max(a.y + cx.cfg.margin));
-            if cx.cfg.edge_snap {
-                // each on an edge of its own, as long as there are any
-                (self.x.to, self.y.to) = match cx.cfg.at % 4 {
-                    0 => (self.x.to, a.bottom() - h),
-                    1 => (self.x.to, a.y),
-                    2 => (a.x, a.y + (a.h - h) / 2.0),
-                    _ => (a.right() - w, a.y + (a.h - h) / 2.0),
-                };
-            }
+            // the first time: at the bottom, in the middle, or at the next edge or corner where no other dock is
+            let (a, m, c) = (self.area(), cx.cfg.margin, &cx.cfg);
+            let (cw, ch) = self.cell(cx);
+            let taken: Vec<R> = (0..c.docks.len())
+                .filter(|i| *i != c.at)
+                .filter_map(|i| {
+                    let (d, p) = (c.dock(i), 2.0 * c.pad);
+                    let (x, y) = d.pos?;
+                    Some(r((x - self.org.0 as f32) / self.s, (y - self.org.1 as f32) / self.s, p + d.cols * cw, p + d.rows * ch + top).grow(8.0))
+                })
+                .collect();
+            let (l, t, e, b) = (a.x + m, a.y + m, a.right() - m - w, a.bottom() - m - h);
+            let (x, y) = ((l + e) / 2.0, (t + b) / 2.0);
+            let all = [(x, b), (x, t), (l, y), (e, y), (l, b), (e, b), (l, t), (e, t)];
+            let free = |q: &(f32, f32)| !taken.iter().any(|o| q.0 < o.right() && q.0 + w > o.x && q.1 < o.bottom() && q.1 + h > o.y);
+            (self.x.to, self.y.to) = all.into_iter().find(free).unwrap_or((x, y));
         }
         self.settle(cx);
         self.top.set(top);
@@ -2009,7 +2012,8 @@ impl Dock {
                     m.push(e("Remove Dock", "\u{E74D}", Cmd::DelDock(cx.cfg.at)));
                 }
                 m.push(e("Refresh", "\u{E72C}", Cmd::Refresh));
-                m.push(e("Lock", "\u{E72E}", Cmd::Flag(crate::Flag::Lock)).flip(c.locked));
+                let (n, i) = if c.locked { ("Unlock", "\u{E785}") } else { ("Lock", "\u{E72E}") };
+                m.push(e(n, i, Cmd::Flag(crate::Flag::Lock)));
                 m.push(Entry::line());
                 let bg = ["Solid", "Acrylic", "Liquid Glass"].iter().enumerate().map(|(i, n)| e(n, "", Cmd::Mode(i)).one(c.mode == i)).collect();
                 m.push(e("Background", "\u{E790}", Cmd::Nothing).kids(bg));

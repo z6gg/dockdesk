@@ -476,7 +476,7 @@ fn grab(f: &IShellItemImageFactory, px: u32) -> Option<Pic> {
     }
 }
 
-// a cubic a bit sharper than Mitchell's (B 0.2, C 0.4), as wide as it has to be when making something smaller: crisp, with hardly any halo
+// a cubic a bit sharper than Mitchell's (B 0.1, C 0.5), as wide as it has to be when making something smaller: crisp, with hardly any halo
 fn shrink(p: &Pic, w: usize, h: usize) -> Vec<f32> {
     let weigh = |from: usize, to: usize| -> Vec<(usize, Vec<f32>)> {
         let k = from as f32 / to as f32;
@@ -489,9 +489,9 @@ fn shrink(p: &Pic, w: usize, h: usize) -> Vec<f32> {
                     .map(|j| {
                         let x = ((j as f32 - c) / wide).abs();
                         if x < 1.0 {
-                            (7.8 * x * x * x - 13.2 * x * x + 5.6) / 6.0
+                            (8.1 * x * x * x - 13.8 * x * x + 5.8) / 6.0
                         } else if x < 2.0 {
-                            (-2.6 * x * x * x + 13.2 * x * x - 21.6 * x + 11.2) / 6.0
+                            (-3.1 * x * x * x + 15.6 * x * x - 25.2 * x + 12.8) / 6.0
                         } else {
                             0.0
                         }

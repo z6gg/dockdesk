@@ -449,6 +449,10 @@ impl Cfg {
     pub fn wears(&self, set: &Value) -> bool {
         let mut c = Self { d: Dk::default(), docks: vec![], profs: vec![], ..self.clone() };
         c.wear(set);
+        // the other backgrounds may be set up differently, nobody sees those
+        for i in (0..3).filter(|i| *i != self.mode) {
+            c.looks[i] = self.looks[i].clone();
+        }
         c.style() == self.style()
     }
     // the look with the secondary color on its outline
