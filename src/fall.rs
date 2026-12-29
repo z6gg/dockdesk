@@ -67,7 +67,7 @@ impl Fall {
             if q.out {
                 continue;
             }
-            let mut hit = |x: &mut f32, vx: &mut f32, lo: f32, hi: f32, w: f32| {
+            let hit = |x: &mut f32, vx: &mut f32, lo: f32, hi: f32, w: f32| {
                 let to = x.clamp(lo, hi);
                 if to == *x {
                     return 0.0;
