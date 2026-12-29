@@ -413,7 +413,6 @@ impl Settings {
                         k.toggle("Lock in place", "Can't be moved or resized", &mut c.locked);
                     }
                     2 => {
-                        k.label("Background");
                         k.choose("Style", &["Solid", "Acrylic", "Liquid glass"], &mut c.mode);
                         let m = c.mode;
                         let d = crate::cfg::look(m);
@@ -453,7 +452,7 @@ impl Settings {
                             k.ch = true;
                         }
                         k.label("Secondary color");
-                        k.toggle("Secondary color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
+                        k.toggle("Use a secondary color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
                         if c.acc_on {
                             k.toggle("Follow the Windows accent color", "", &mut c.acc_win);
                             if !c.acc_win {
