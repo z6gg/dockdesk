@@ -9,7 +9,7 @@ use windows::core::Result;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 const PAGES: [(&str, &str); 6] =
-    [("Dock", "\u{E8A9}"), ("Size and place", "\u{E9A6}"), ("Background", "\u{E790}"), ("Colour", "\u{E771}"), ("Startup", "\u{E7E8}"), ("Tasks and files", "\u{E9D9}")];
+    [("Dock", "\u{E8A9}"), ("Size and place", "\u{E9A6}"), ("Background", "\u{E790}"), ("Color", "\u{E771}"), ("Startup", "\u{E7E8}"), ("Tasks and files", "\u{E9D9}")];
 
 pub struct Settings {
     pub win: Win,
@@ -258,7 +258,7 @@ impl Settings {
                     let m = c.mode;
                     let d = look_of(m);
                     let l = &mut c.looks[m];
-                    k.colour("Background colour", &mut l.color, &mut wheel);
+                    k.colour("Background color", &mut l.color, &mut wheel);
                     let mut t = 1.0 - l.opacity;
                     k.slide("Transparency", &mut t, 0.0, 1.0, 1.0 - d.opacity, 0.01, pct);
                     l.opacity = 1.0 - t;
@@ -268,7 +268,7 @@ impl Settings {
                         k.slide("Frost", &mut l.frost, 0.0, 1.0, d.frost, 0.01, pct);
                         k.slide("Refraction", &mut l.refract, 0.0, 100.0, d.refract, 1.0, px);
                         k.slide("Edge depth", &mut l.depth, 4.0, 90.0, d.depth, 1.0, px);
-                        k.slide("Colour split", &mut l.disp, 0.0, 1.0, d.disp, 0.01, pct);
+                        k.slide("Color split", &mut l.disp, 0.0, 1.0, d.disp, 0.01, pct);
                         k.slide("Highlight", &mut l.spec, 0.0, 1.5, d.spec, 0.01, pct);
                         k.slide("Light direction", &mut l.angle, 0.0, 360.0, d.angle, 1.0, |v| format!("{v:.0}\u{b0}"));
                     } else {
@@ -283,11 +283,11 @@ impl Settings {
                     }
                 }
                 3 => {
-                    k.toggle("Secondary colour", "For the selected tab, switches and marks. Off keeps everything plain", &mut c.acc_on);
+                    k.toggle("Secondary color", "For the selected tab, switches and marks. Off keeps everything plain", &mut c.acc_on);
                     if c.acc_on {
-                        k.toggle("Follow the Windows accent colour", "", &mut c.acc_win);
+                        k.toggle("Follow the Windows accent color", "", &mut c.acc_win);
                         if !c.acc_win {
-                            k.colour("Colour", &mut c.acc, &mut wheel);
+                            k.colour("Color", &mut c.acc, &mut wheel);
                         }
                     }
                 }

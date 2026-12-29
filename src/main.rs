@@ -29,7 +29,7 @@ use tasks::Tasks;
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::OleInitialize;
@@ -256,7 +256,12 @@ pub fn window(kind: isize, st: WINDOW_STYLE, ex: WINDOW_EX_STYLE, x: i32, y: i32
         let icon = LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default();
         RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: class, hIcon: icon, ..Default::default() });
         let name = if kind == MAIN { w!("NookMain") } else { w!("Nook") };
-        CreateWindowExW(ex, class, name, st, x, y, w, h, owner, None, Some(inst.into()), Some(kind as *const _))
+        let h = CreateWindowExW(ex, class, name, st, x, y, w, h, owner, None, Some(inst.into()), Some(kind as *const _))?;
+        if quiet() {
+            let on = 1i32;
+            let _ = DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const _ as _, 4);
+        }
+        Ok(h)
     }
 }
 
@@ -281,9 +286,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 p.hwndInsertAfter = HWND_BOTTOM;
             }
         }
-        WM_NCCALCSIZE if framed && w.0 != 0 => {
+        // for tests: an ordinary window is brought back to the screen otherwise
+        WM_WINDOWPOSCHANGING if framed && quiet() => {
+            let p = &mut *(l.0 as *mut WINDOWPOS);
+            if p.x > -AWAY / 2 {
+                p.x -= AWAY;
+            }
+        }
+        WM_NCCALCSIZE if framed => {
             if IsZoomed(h).as_bool() {
-                let r = &mut (*(l.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                // a rectangle, or a structure that begins with one
+                let r = &mut *(l.0 as *mut RECT);
                 let mut i = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
                 let _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut i);
                 *r = i.rcWork;
