@@ -86,6 +86,9 @@ fn list() -> Option<HWND> {
 
 // the desktop's own menu, for a click beside the dock
 pub fn desk_menu(x: i32, y: i32) {
+    if crate::quiet() {
+        return;
+    }
     unsafe {
         if let Some(v) = list().and_then(|l| GetParent(l).ok()) {
             let mut pid = 0;
