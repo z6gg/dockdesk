@@ -466,7 +466,7 @@ impl Settings {
                             k.slide("Saturation", &mut l.sat, 0.0, 2.5, d.sat, 0.01, pct);
                             k.slide("Brightness", &mut l.bright, 0.3, 1.8, d.bright, 0.01, pct);
                             if k.button("Back to how this style came", "", "Reset") {
-                                *l = d;
+                                *l = d.clone();
                                 k.ch = true;
                             }
                         }
