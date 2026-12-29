@@ -180,10 +180,10 @@ impl Fall {
             }
         }
         // struck by a side it hops, now and then right out of the dock
-        if hard > 320.0 && self.rand() < 0.4 {
+        if hard > 320.0 && self.rand() < 0.22 {
             let (up, turn) = (self.rand(), self.rand() - 0.5);
             let q = &mut self.all[i];
-            q.v[1] -= hard.min(1700.0) * 0.75 * up;
+            q.v[1] -= hard.min(1600.0) * 0.7 * up;
             q.w += turn * 9.0;
         }
     }

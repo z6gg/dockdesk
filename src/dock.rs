@@ -2204,7 +2204,9 @@ impl Dock {
                     _ => (b.x + it.x.to - oz.0, b.y + it.y.to - oz.1),
                 };
                 let a = self.area();
-                let y = if mid - half - 34.0 > a.y { mid - half - 32.0 } else { mid + half + 2.0 };
+                // below while searching, above are the tabs
+                let low = self.finding && mid + half + 34.0 < a.bottom();
+                let y = if mid - half - 34.0 > a.y && !low { mid - half - 32.0 } else { mid + half + 2.0 };
                 let q = &mut self.tip_at;
                 (q.0.to, q.1.to, q.2.to) = (x.min(a.right() - w / 2.0 - 4.0).max(a.x + w / 2.0 + 4.0), (y * self.s).round() / self.s, w);
                 if self.tip.x < 0.05 {
