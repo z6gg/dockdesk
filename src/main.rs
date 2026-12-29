@@ -193,6 +193,7 @@ struct App {
     desk: bool,
     // names of files dropped on a dock, that dock, where, and when
     wants: Vec<(String, isize, (i32, i32), Instant)>,
+    quit: bool,
 }
 
 struct Ev {
@@ -574,7 +575,7 @@ impl App {
     fn tuck(&mut self) {
         let cx = &mut self.cx;
         let c = &cx.cfg;
-        if !self.listed || !c.desk && c.tucked.is_empty() {
+        if self.quit || !self.listed || !c.desk && c.tucked.is_empty() {
             return;
         }
         let there = |k: &String| c.tucked.contains(k) && (k.starts_with("::") || std::path::Path::new(k).exists());
@@ -1105,13 +1106,14 @@ impl App {
                 self.dress();
                 self.tasks.as_ref().unwrap().win.show();
             }
+            Cmd::Quit if self.quit => {}
             Cmd::Quit => {
                 self.docks.iter_mut().for_each(|d| d.show(false));
                 self.tray(NIM_DELETE);
                 let l = self.owned();
                 self.cx.cfg.tucked.clear();
                 self.cx.cfg.save();
-                self.listed = false;
+                self.quit = true;
                 if !l.is_empty() && !quiet() {
                     TUCKING.store(true, Relaxed);
                     desk::go(move || {
@@ -1508,6 +1510,7 @@ fn start() -> Result<()> {
         auto,
         desk,
         wants: vec![],
+        quit: false,
     };
     if !quiet() {
         app.tray(NIM_ADD);
