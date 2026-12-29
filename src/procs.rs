@@ -142,7 +142,7 @@ fn times() -> (i64, i64) {
 
 // runs until the flag goes down
 // can any of it be seen; when it's covered nobody needs the numbers
-fn seen(h: isize) -> bool {
+fn shown(h: isize) -> bool {
     if crate::quiet() {
         return true;
     }
@@ -240,7 +240,7 @@ pub fn watch(tx: Sender<Msg>, on: Arc<AtomicBool>, h: isize) {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            while on.load(Relaxed) && !seen(h) {
+            while on.load(Relaxed) && !shown(h) {
                 std::thread::sleep(Duration::from_millis(300));
             }
         }

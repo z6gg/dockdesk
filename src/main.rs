@@ -1555,7 +1555,7 @@ fn start() -> Result<()> {
         docks.push(d);
     }
     let (auto, desk) = (cx.cfg.auto, cx.cfg.desk);
-    let mut app = App {
+    let app = App {
         cx,
         main,
         docks,

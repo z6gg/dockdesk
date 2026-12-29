@@ -1,5 +1,4 @@
 // picks what goes into a dock
-use crate::cfg::*;
 use crate::gfx::*;
 use crate::ui::*;
 use crate::win::Win;
