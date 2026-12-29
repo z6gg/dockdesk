@@ -14,6 +14,7 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -362,7 +363,7 @@ pub struct Ent {
 }
 
 pub enum Job {
-    List,
+    List(Vec<String>),
     Icon(String, u32),
     // what the one in use was made from
     Wall(String),
@@ -403,7 +404,8 @@ fn names(key: &str) -> Option<String> {
     unsafe { item(key).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(|p| take(p)) }
 }
 
-fn scan() -> Vec<Ent> {
+// "tucked" are the ones hidden because a dock has them
+fn scan(tucked: &[String]) -> Vec<Ent> {
     use std::os::windows::fs::MetadataExt;
     let mut out = vec![];
     // this PC, the user's files, network, the bin and the control panel; only the bin shows unless asked otherwise
@@ -415,8 +417,8 @@ fn scan() -> Vec<Ent> {
         ("{645FF040-5081-101B-9F08-00AA002F954E}", 0),
         ("{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}", 1),
     ] {
-        if reg_num(HKEY_CURRENT_USER, icons, id).unwrap_or(off) == 0 {
-            let key = format!("::{id}");
+        let key = format!("::{id}");
+        if reg_num(HKEY_CURRENT_USER, icons, id).unwrap_or(off) == 0 || tucked.contains(&key) {
             if let Some(name) = names(&key) {
                 out.push(Ent { key, name });
             }
@@ -431,7 +433,7 @@ fn scan() -> Vec<Ent> {
             .flatten()
             .filter(|e| {
                 let a = e.metadata().map_or(0, |m| m.file_attributes());
-                a & 6 != 6 && (a & 2 == 0 || show)
+                a & 6 != 6 && (a & 2 == 0 || show) || tucked.contains(&e.path().to_string_lossy().into_owned())
             })
             .filter_map(|e| {
                 let key = e.path().to_string_lossy().into_owned();
@@ -580,7 +582,7 @@ pub fn worker(out: Sender<Msg>) -> Sender<Job> {
         com();
         while let Ok(j) = rx.recv() {
             let m = match j {
-                Job::List => Msg::List(scan()),
+                Job::List(tucked) => Msg::List(scan(&tucked)),
                 Job::Wall(was) => match wall_load(&was) {
                     Ok(w) => Msg::Wall(Box::new(w)),
                     Err(e) if e.code() == LATER => Msg::Later,
@@ -751,10 +753,100 @@ fn op(what: u32, from: &str, to: &str) -> bool {
     unsafe { SHFileOperationW(&mut o) == 0 && !o.fAnyOperationsAborted.as_bool() }
 }
 
-pub fn bin(path: String) {
+pub fn bin(path: String, tucked: bool) {
     go(move || {
+        if tucked {
+            // it would come back from the bin hidden
+            tuck(&[path.clone()], false, true);
+        }
         op(FO_DELETE, &path, "");
         crate::post(crate::WM_LIST, 0, 0);
+    });
+}
+
+// takes icons off the desktop without moving their files, or puts them back
+pub fn tuck(keys: &[String], on: bool, ask: bool) {
+    use windows::Win32::Storage::FileSystem::*;
+    let mut denied = vec![];
+    let mut own = false;
+    for k in keys {
+        if let Some(id) = k.strip_prefix("::") {
+            let path = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel");
+            let v = on as u32;
+            unsafe {
+                let _ = RegSetKeyValueW(HKEY_CURRENT_USER, path, &HSTRING::from(id), REG_DWORD.0, Some(&v as *const _ as _), 4);
+            }
+            own = true;
+            continue;
+        }
+        let f = HSTRING::from(k.as_str());
+        unsafe {
+            let a = GetFileAttributesW(&f);
+            if a == INVALID_FILE_ATTRIBUTES {
+                continue;
+            }
+            // hidden and system, so it's gone for those who like to see hidden files too
+            let n = if on { a | 6 } else { a & !6 };
+            if n == a {
+                continue;
+            }
+            match SetFileAttributesW(&f, FILE_FLAGS_AND_ATTRIBUTES(n)) {
+                Err(e) if e.code() == E_ACCESSDENIED => denied.push(k.clone()),
+                Err(e) => crate::log(&format!("tuck {k}: {e}")),
+                _ => SHChangeNotify(SHCNE_ATTRIBUTES, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, Some(f.as_ptr() as _), None),
+            }
+        }
+    }
+    // icons for everyone on this PC belong to the administrator
+    if ask && !denied.is_empty() {
+        let l: Vec<String> = denied.iter().map(|k| format!("\"{k}\"")).collect();
+        run("runas", &exe().to_string_lossy(), &format!("{} {}", if on { "--tuck" } else { "--untuck" }, l.join(" ")));
+    }
+    if own {
+        refresh();
+    }
+}
+fn refresh() {
+    if let Some(v) = list().and_then(|l| unsafe { GetParent(l).ok() }) {
+        unsafe {
+            let _ = PostMessageW(Some(v), WM_COMMAND, WPARAM(0x7103), LPARAM(0));
+        }
+    }
+}
+
+// is there nothing but the desktop at that point
+pub fn bare(p: POINT) -> bool {
+    unsafe {
+        let mut b = [0u16; 32];
+        let n = GetClassNameW(GetAncestor(WindowFromPoint(p), GA_ROOT), &mut b) as usize;
+        matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW")
+    }
+}
+
+// an icon that came back goes where it was let go
+pub fn lay(key: String, x: i32, y: i32) {
+    go(move || unsafe {
+        let put = || -> Result<()> {
+            let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+            let (none, mut h) = (VARIANT::default(), 0);
+            let d = all.FindWindowSW(&VARIANT::from(0i32), &none, SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)?;
+            let v = d.cast::<IServiceProvider>()?.QueryService::<IShellBrowser>(&SID_STopLevelBrowser)?.QueryActiveShellView()?;
+            let mut p = POINT { x, y };
+            let _ = ScreenToClient(v.GetWindow()?, &mut p);
+            let mut id = std::ptr::null_mut();
+            SHParseDisplayName(&HSTRING::from(key.as_str()), None, &mut id, 0, None)?;
+            let child = ILFindLastID(id) as *const ITEMIDLIST;
+            let r = v.cast::<IFolderView>()?.SelectAndPositionItems(1, &child, Some(&p), SVSI_POSITIONITEM.0 as u32);
+            CoTaskMemFree(Some(id as _));
+            r
+        };
+        // Explorer has to notice it first
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(220));
+            if let Err(e) = put() {
+                crate::log(&format!("lay: {e}"));
+            }
+        }
     });
 }
 

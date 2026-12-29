@@ -7,7 +7,9 @@ mod dock;
 mod drag;
 mod fall;
 mod gfx;
+mod keys;
 mod menu;
+mod pick;
 mod procs;
 mod settings;
 mod tasks;
@@ -19,11 +21,12 @@ use desk::{Ent, Job, Msg};
 use dock::{Dock, What};
 use gfx::{Back, Gfx};
 use menu::{Entry, Menu};
+use pick::Pick;
 use settings::Settings;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use tasks::Tasks;
@@ -49,6 +52,7 @@ pub const SETS: isize = 4;
 pub const TASKS: isize = 5;
 // the picture of the desktop that covers its icons while they go
 const VEIL: isize = 6;
+pub const PICK: isize = 7;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_WAKE: u32 = WM_APP + 2;
@@ -57,6 +61,7 @@ const WM_ASK: u32 = WM_APP + 4;
 pub const WM_DROP: u32 = WM_APP + 5;
 const WM_WALLP: u32 = WM_APP + 6;
 pub const WM_VEIL: u32 = WM_APP + 7;
+pub const WM_TYPE: u32 = WM_APP + 8;
 
 const T_START: usize = 1;
 const T_WALL: usize = 2;
@@ -75,6 +80,7 @@ pub enum Flag {
     Outline,
     Fit,
     Lock,
+    Desk,
 }
 
 #[derive(Clone, PartialEq)]
@@ -98,8 +104,17 @@ pub enum Cmd {
     NewDock,
     DelDock(usize),
     ToDock(String, usize),
-    // an icon from another dock was let go here, in screen pixels
-    Land(String, isize, i32, i32),
+    // an icon was let go here, in screen pixels, coming from that dock
+    Land(String, isize, isize, i32, i32),
+    // icons of the desktop, and files that will be on it in a moment
+    Take(Vec<String>, isize, i32, i32),
+    Want(Vec<String>, isize, i32, i32),
+    // from a dock to that place on the desktop
+    Back(String, isize, i32, i32),
+    Pick,
+    PickDone,
+    // into a dock or out of it
+    Put(String, usize, bool),
     Unfold(String),
     Ungroup(String),
     Eject(String),
@@ -165,14 +180,19 @@ struct App {
     menu: Option<Menu>,
     sets: Option<Settings>,
     tasks: Option<Tasks>,
+    pick: Option<Pick>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    live: [bool; 4],
+    live: [bool; 5],
     last: Option<Instant>,
     begun: bool,
     listed: bool,
     hidden: bool,
     auto: bool,
+    // the mode the docks are in, to notice when it's changed
+    desk: bool,
+    // names of files dropped on a dock, that dock, where, and when
+    wants: Vec<(String, isize, (i32, i32), Instant)>,
 }
 
 struct Ev {
@@ -195,6 +215,8 @@ thread_local! {
     static LATER: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(vec![]) };
 }
 static MAIN_H: AtomicIsize = AtomicIsize::new(0);
+// icons that are on their way back to the desktop; quitting waits for them
+static TUCKING: AtomicBool = AtomicBool::new(false);
 
 pub fn log(s: &str) {
     use std::io::Write;
@@ -211,6 +233,11 @@ pub fn log(s: &str) {
 pub fn post(m: u32, w: usize, l: isize) {
     unsafe {
         let _ = PostMessageW(Some(HWND(MAIN_H.load(Relaxed) as _)), m, WPARAM(w), LPARAM(l));
+    }
+}
+pub fn post_to(h: HWND, m: u32, w: usize) {
+    unsafe {
+        let _ = PostMessageW(Some(h), m, WPARAM(w), LPARAM(0));
     }
 }
 // for tests: with DOCKDESK_DIR set everything stays off the screen, beside one that's in use, with settings of its own
@@ -309,7 +336,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         SetWindowLongPtrW(h, GWLP_USERDATA, (*(l.0 as *const CREATESTRUCTW)).lpCreateParams as isize);
     }
     let k = GetWindowLongPtrW(h, GWLP_USERDATA);
-    let framed = k == SETS || k == TASKS;
+    let framed = k == SETS || k == TASKS || k == PICK;
     let push = || Q.with(|q| q.borrow_mut().push_back(Ev { k, h: h.0 as isize, m, w: w.0, l: l.0 }));
     match m {
         WM_SETCURSOR if k != MAIN && (l.0 & 0xffff) as u32 == HTCLIENT => {
@@ -405,6 +432,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             pump();
             return LRESULT(0);
         }
+        // Windows is shutting down: when this doesn't start with it, nobody would bring the icons back
+        WM_ENDSESSION if k == MAIN && w.0 != 0 => APP.with(|a| {
+            if let Ok(Some(a)) = a.try_borrow_mut().as_deref_mut() {
+                if !a.cx.cfg.auto && !quiet() {
+                    desk::tuck(&a.owned(), false, false);
+                    a.cx.cfg.tucked.clear();
+                }
+                a.cx.cfg.save();
+            }
+        }),
         WM_CLOSE if k != MAIN => {
             push();
             return LRESULT(0);
@@ -478,7 +515,7 @@ impl App {
     }
 
     fn dress(&self) {
-        let wins = [self.sets.as_ref().map(|s| s.win.surf.h), self.tasks.as_ref().map(|t| t.win.surf.h)];
+        let wins = [self.sets.as_ref().map(|s| s.win.surf.h), self.tasks.as_ref().map(|t| t.win.surf.h), self.pick.as_ref().map(|p| p.win.surf.h)];
         for h in wins.into_iter().flatten() {
             for (i, k) in self.icons.iter().enumerate() {
                 unsafe { SendMessageW(h, WM_SETICON, Some(WPARAM(i)), Some(LPARAM(k.0 as isize))) };
@@ -511,7 +548,7 @@ impl App {
         if self.docks.iter().any(|d| unsafe { !IsWindow(Some(d.surf.h)).as_bool() }) {
             again("Explorer went away before the start");
         }
-        desk::icons(false, true);
+        desk::icons(self.cx.cfg.desk, true);
         // the big entrance is for when Windows starts, any other time it fades in
         let anim = self.cx.cfg.intro && age() < 150.0 && std::env::args().all(|a| a != "--again");
         for i in 0..self.docks.len() {
@@ -521,11 +558,70 @@ impl App {
         self.live[0] = true;
     }
 
+    // what has to stay off the desktop
+    fn owned(&self) -> Vec<String> {
+        let c = &self.cx.cfg;
+        let mut l = c.tucked.clone();
+        if c.desk {
+            l.extend((0..c.docks.len()).flat_map(|i| c.dock(i).all()).cloned());
+        }
+        l.sort();
+        l.dedup();
+        l
+    }
+
+    // in desktop mode an icon is on the desktop or in docks, never both
+    fn tuck(&mut self) {
+        let cx = &mut self.cx;
+        let c = &cx.cfg;
+        if !self.listed || !c.desk && c.tucked.is_empty() {
+            return;
+        }
+        let there = |k: &String| c.tucked.contains(k) && (k.starts_with("::") || std::path::Path::new(k).exists());
+        let mut want: Vec<String> = if c.desk { (0..c.docks.len()).flat_map(|i| c.dock(i).all()).cloned().collect() } else { vec![] };
+        want.sort();
+        want.dedup();
+        want.retain(|k| cx.ents.iter().any(|e| e.key == *k) || there(k));
+        let on: Vec<String> = want.iter().filter(|k| !c.tucked.contains(k)).cloned().collect();
+        let off: Vec<String> = c.tucked.iter().filter(|k| !want.contains(k)).cloned().collect();
+        if on.is_empty() && off.is_empty() {
+            return;
+        }
+        cx.cfg.tucked = want;
+        cx.cfg.save();
+        if !quiet() {
+            desk::go(move || {
+                desk::tuck(&on, true, true);
+                desk::tuck(&off, false, true);
+                post(WM_LIST, 0, 0);
+            });
+        }
+    }
+
+    // files that were dropped on a dock go to that one once they're on the desktop
+    fn wanted(&mut self) {
+        self.wants.retain(|w| w.3.elapsed().as_secs() < 600);
+        for (name, h, at, _) in std::mem::take(&mut self.wants) {
+            let cx = &mut self.cx;
+            let e = cx.ents.iter().find(|e| e.key.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case(&name))).map(|e| e.key.clone());
+            let i = self.docks.iter().position(|d| d.surf.h.0 as isize == h);
+            match (e, i) {
+                (Some(k), Some(i)) if !(0..cx.cfg.docks.len()).any(|i| cx.cfg.dock(i).has(&k)) => {
+                    cx.cfg.turn(i);
+                    self.docks[i].land(cx, &k, Some(at));
+                    cx.dirty = true;
+                }
+                (None, Some(_)) => self.wants.push((name, h, at, Instant::now())),
+                _ => {}
+            }
+        }
+    }
+
     // puts each icon in the dock it belongs to, new ones in the first
     fn sync(&mut self) {
         let cx = &mut self.cx;
         cx.cfg.turn(0);
-        for e in &cx.ents {
+        for e in cx.ents.iter().filter(|_| !cx.cfg.desk) {
             if !(0..cx.cfg.docks.len()).any(|i| cx.cfg.dock(i).has(&e.key)) {
                 let t = if self.docks[0].ready { cx.cfg.d.tab } else { 0 };
                 cx.cfg.d.tabs[t].items.push(e.key.clone());
@@ -537,6 +633,7 @@ impl App {
             self.docks[i].sync(cx);
         }
         self.live[0] = true;
+        self.live[4] = true;
     }
 
     fn cover(&mut self, p: desk::Pic, show: bool) {
@@ -599,7 +696,7 @@ impl App {
             }
         }
         cx.dirty = true;
-        self.live = [true; 4];
+        self.live = [true; 5];
     }
 
     // its icons go to another one
@@ -613,17 +710,22 @@ impl App {
         if cx.cfg.at > i {
             cx.cfg.at -= 1;
         }
-        let from = cx.cfg.d.groups.iter().map(|g| g.id).max().unwrap_or(0);
+        // numbers of groups that are free in both
+        let from = cx.cfg.d.groups.iter().chain(&d.groups).map(|g| g.id).max().unwrap_or(0);
         for g in &mut d.groups {
             let was = format!("group:{}", g.id);
             g.id += from;
             for t in &mut d.tabs {
-                t.items.iter_mut().filter(|k| **k == was).for_each(|k| *k = format!("GROUP:{}", g.id));
+                t.items.iter_mut().filter(|k| **k == was).for_each(|k| *k = format!("group:{}", g.id));
             }
         }
         let t = cx.cfg.d.tab;
+        // what the other one has already isn't needed twice
+        let d0 = cx.cfg.d.clone();
+        d.lists().for_each(|l| l.retain(|k| !d0.has(k)));
+        d.tidy();
         for k in d.tabs.into_iter().flat_map(|t| t.items) {
-            cx.cfg.d.tabs[t].items.push(k.replacen("GROUP:", "group:", 1));
+            cx.cfg.d.tabs[t].items.push(k);
         }
         cx.cfg.d.groups.extend(d.groups);
         let q = self.docks.remove(i);
@@ -634,34 +736,55 @@ impl App {
         (self.cur, self.asked) = (0, 0);
         cx.dirty = true;
         self.sync();
-        self.live = [true; 4];
+        self.live = [true; 5];
     }
 
-    fn to_dock(&mut self, k: &str, to: usize, at: Option<(i32, i32)>) {
+    fn to_dock(&mut self, k: &str, from: usize, to: usize, at: Option<(i32, i32)>) {
         let cx = &mut self.cx;
-        let Some(from) = (0..cx.cfg.docks.len()).find(|i| cx.cfg.dock(*i).has(k)) else {
-            return;
-        };
-        if to == from || to >= self.docks.len() {
+        if to == from || to >= self.docks.len() || from >= self.docks.len() {
             return;
         }
         cx.cfg.turn(from);
         let mut key = k.to_string();
-        let mut g = cx.cfg.d.group(k).cloned();
+        let g = cx.cfg.d.group(k).cloned();
         cx.cfg.d.drop(k);
         cx.cfg.d.tidy();
-        if let Some(g) = &g {
-            cx.cfg.d.groups.retain(|x| x.id != g.id);
-        }
         cx.cfg.turn(to);
-        if let Some(mut g) = g.take() {
+        let mut has = cx.cfg.d.has(k);
+        if let Some(mut g) = g {
+            g.items.retain(|k| !cx.cfg.d.has(k));
+            has = g.items.is_empty();
             g.id = cx.cfg.d.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
             key = format!("group:{}", g.id);
-            cx.cfg.d.groups.push(g);
+            if !has {
+                cx.cfg.d.groups.push(g);
+            }
         }
-        self.docks[to].land(cx, &key, at);
+        if !has {
+            self.docks[to].land(cx, &key, at);
+            cx.cfg.d.tidy();
+        }
         cx.dirty = true;
         self.sync();
+    }
+
+    fn put(&mut self, k: &str, i: usize, on: bool, at: Option<(i32, i32)>) {
+        let cx = &mut self.cx;
+        if i >= self.docks.len() || on && cx.cfg.dock(i).has(k) {
+            return;
+        }
+        cx.cfg.turn(i);
+        if on {
+            self.docks[i].land(cx, k, at);
+        } else {
+            cx.cfg.d.drop(k);
+            cx.cfg.d.tidy();
+        }
+        cx.dirty = true;
+        self.sync();
+    }
+    fn dock_of(&self, h: isize) -> Option<usize> {
+        self.docks.iter().position(|d| d.surf.h.0 as isize == h)
     }
 
     fn popup(&mut self, es: Vec<Entry>) {
@@ -713,9 +836,9 @@ impl App {
                     WM_MOUSEHWHEEL => d.wheel(cx, (e.w >> 16 & 0xffff) as i16 as f32 / -120.0),
                     WM_MOUSELEAVE => d.leave(),
                     WM_KEYDOWN => d.key(cx, e.w as u32),
-                    WM_CHAR => {
+                    WM_CHAR | WM_TYPE => {
                         if let Some(c) = char::from_u32(e.w as u32) {
-                            d.char(cx, c);
+                            d.typed(cx, c);
                         }
                     }
                     WM_KILLFOCUS => d.finish(cx, true),
@@ -763,6 +886,17 @@ impl App {
                     }
                     t.win.event(&cx.g, e.m, e.w, e.l);
                     self.live[3] = true;
+                }
+            }
+            PICK => {
+                if e.m == WM_CLOSE {
+                    cx.out.push(Cmd::PickDone);
+                } else if let Some(p) = &mut self.pick {
+                    if p.win.ui.rel && e.m == WM_LBUTTONDOWN {
+                        p.frame(cx, 0.001);
+                    }
+                    p.win.event(&cx.g, e.m, e.w, e.l);
+                    self.live[4] = true;
                 }
             }
             _ => {}
@@ -842,10 +976,10 @@ impl App {
                             if self.docks[i].ready && !self.hidden {
                                 self.cx.cfg.turn(i);
                                 self.docks[i].settle(&mut self.cx);
-                                desk::icons(false, false);
+                                desk::icons(self.cx.cfg.desk, false);
                             }
                         }
-                        self.live = [true; 4];
+                        self.live = [true; 5];
                     }
                     T_WATCH => {
                         let mut any = false;
@@ -857,10 +991,11 @@ impl App {
                             self.after(T_WATCH, 40);
                         }
                     }
+                    T_QUIT if TUCKING.load(Relaxed) => self.after(T_QUIT, 100),
                     T_QUIT => unsafe { PostQuitMessage(0) },
                     T_SAVE => self.cx.cfg.save(),
                     T_LIST => {
-                        let _ = self.cx.jobs.send(Job::List);
+                        let _ = self.cx.jobs.send(Job::List(self.owned()));
                     }
                     _ => {}
                 }
@@ -879,11 +1014,13 @@ impl App {
                     }
                 }
                 self.cx.ents = l;
+                self.wanted();
                 self.sync();
                 if !self.listed {
                     self.listed = true;
                     self.begin();
                 }
+                self.tuck();
             }
             Msg::Icon(k, px, w, h, b) => {
                 self.cx.asked.remove(&(k.clone(), px));
@@ -893,6 +1030,7 @@ impl App {
                     }
                     self.live[0] = true;
                     self.live[3] = true;
+                    self.live[4] = true;
                 }
             }
             Msg::Wall(w) => {
@@ -905,7 +1043,7 @@ impl App {
                     }
                     Err(e) => log(&format!("wallpaper: {e}")),
                 }
-                self.live = [true; 4];
+                self.live = [true; 5];
             }
             Msg::Later => self.after(T_WALL, 120),
             Msg::Procs(s) => {
@@ -930,6 +1068,7 @@ impl App {
             self.run(c);
         }
         if std::mem::take(&mut self.cx.dirty) {
+            self.tuck();
             self.after(T_SAVE, 600);
         }
     }
@@ -969,30 +1108,50 @@ impl App {
             Cmd::Quit => {
                 self.docks.iter_mut().for_each(|d| d.show(false));
                 self.tray(NIM_DELETE);
+                let l = self.owned();
+                self.cx.cfg.tucked.clear();
                 self.cx.cfg.save();
+                self.listed = false;
+                if !l.is_empty() && !quiet() {
+                    TUCKING.store(true, Relaxed);
+                    desk::go(move || {
+                        desk::tuck(&l, false, true);
+                        TUCKING.store(false, Relaxed);
+                    });
+                }
                 desk::icons(true, true);
                 self.after(T_QUIT, 1300);
             }
             Cmd::Hide => {
                 self.hidden = !self.hidden;
                 self.docks.iter_mut().for_each(|d| d.show(!self.hidden));
-                desk::icons(self.hidden, true);
+                desk::icons(self.hidden || self.cx.cfg.desk, true);
             }
             Cmd::Changed => {
+                let turned = std::mem::replace(&mut self.desk, cx.cfg.desk) != cx.cfg.desk;
+                if turned {
+                    self.docks.iter_mut().for_each(|d| d.fold());
+                    cx.cfg.flip();
+                }
                 for (i, d) in self.docks.iter_mut().enumerate() {
                     cx.cfg.turn(i);
                     d.settle(cx);
                 }
                 cx.dirty = true;
-                self.live = [true; 4];
+                self.live = [true; 5];
                 if self.auto != self.cx.cfg.auto {
                     self.auto = self.cx.cfg.auto;
                 }
                 self.hotkey();
+                if turned {
+                    self.sync();
+                    desk::icons(self.desk || self.hidden, true);
+                    self.after(T_LIST, 1);
+                }
             }
             Cmd::Replay => {
                 if std::mem::take(&mut self.hidden) {
-                    desk::icons(false, true);
+                    desk::icons(cx.cfg.desk, true);
                 }
                 for (i, d) in self.docks.iter_mut().enumerate() {
                     cx.cfg.turn(i);
@@ -1002,10 +1161,46 @@ impl App {
             Cmd::Sync => self.sync(),
             Cmd::NewDock => self.new_dock(),
             Cmd::DelDock(i) => self.del_dock(i),
-            Cmd::ToDock(k, i) => self.to_dock(&k, i, None),
-            Cmd::Land(k, h, x, y) => {
-                if let Some(i) = self.docks.iter().position(|d| d.surf.h.0 as isize == h) {
-                    self.to_dock(&k, i, Some((x, y)));
+            Cmd::ToDock(k, i) => self.to_dock(&k, self.cur, i, None),
+            Cmd::Put(k, i, on) => self.put(&k, i, on, None),
+            Cmd::Take(l, h, x, y) => {
+                if let Some(i) = self.dock_of(h) {
+                    l.iter().for_each(|k| self.put(k, i, true, Some((x, y))));
+                }
+            }
+            Cmd::Want(l, h, x, y) => self.wants.extend(l.into_iter().map(|n| (n, h, (x, y), Instant::now()))),
+            Cmd::Back(k, h, x, y) => {
+                if let Some(i) = self.dock_of(h) {
+                    self.put(&k, i, false, None);
+                    let c = &self.cx.cfg;
+                    if !(0..c.docks.len()).any(|i| c.dock(i).has(&k)) {
+                        desk::lay(k, x, y);
+                    }
+                }
+            }
+            Cmd::Pick => {
+                match &mut self.pick {
+                    Some(p) => p.dock = self.cur,
+                    _ => match Pick::new(cx) {
+                        Ok(p) => self.pick = Some(p),
+                        Err(e) => return log(&format!("pick: {e}")),
+                    },
+                }
+                self.live[4] = true;
+                self.pick.as_mut().unwrap().frame(cx, 0.016);
+                self.dress();
+                self.pick.as_ref().unwrap().win.show();
+            }
+            Cmd::PickDone => {
+                if let Some(p) = self.pick.take() {
+                    unsafe {
+                        let _ = DestroyWindow(p.win.surf.h);
+                    }
+                }
+            }
+            Cmd::Land(k, h, from, x, y) => {
+                if let (Some(from), Some(i)) = (self.dock_of(from), self.dock_of(h)) {
+                    self.to_dock(&k, from, i, Some((x, y)));
                 }
             }
             Cmd::Unfold(k) => d.unfold(cx, &k),
@@ -1032,6 +1227,7 @@ impl App {
                     let t = cx.cfg.d.tab;
                     cx.cfg.d.tabs[t].items.push(k.clone());
                     d.sync(cx);
+                    cx.dirty = true;
                     d.start(cx, What::Item(k));
                 }
             }
@@ -1050,6 +1246,7 @@ impl App {
                     Flag::Fit => &mut cx.cfg.d.fit,
                     Flag::Labels => &mut cx.cfg.labels,
                     Flag::Lock => &mut cx.cfg.locked,
+                    Flag::Desk => &mut cx.cfg.desk,
                 };
                 *v = !*v;
                 self.run(Cmd::Changed);
@@ -1057,16 +1254,16 @@ impl App {
             Cmd::Mode(m) => {
                 cx.cfg.mode = m;
                 cx.dirty = true;
-                self.live = [true; 4];
+                self.live = [true; 5];
             }
             Cmd::Open(k, admin) => desk::open(k, admin),
             Cmd::Reveal(k) => desk::reveal(k),
             Cmd::Copy(k) => desk::copy(&k),
-            Cmd::Delete(k) => desk::bin(k),
+            Cmd::Delete(k) => desk::bin(k, cx.cfg.desk),
             Cmd::Props(k) => desk::props(k),
             Cmd::DragOut(k) => {
-                let h = d.surf.h;
-                LATER.with(|l| l.borrow_mut().push(Box::new(move || drag::out(h, &k))));
+                let (h, desk) = (d.surf.h, cx.cfg.desk);
+                LATER.with(|l| l.borrow_mut().push(Box::new(move || drag::out(h, &k, desk))));
             }
             Cmd::Kill(p) => desk::go(move || procs::kill(p, true)),
         }
@@ -1091,7 +1288,7 @@ impl App {
                 cx.wall_was = None;
             }
         }
-        let mut typing = false;
+        let (mut typing, mut seeking) = (false, false);
         for (i, d) in self.docks.iter_mut().enumerate() {
             if was[0] || d.on {
                 cx.cfg.turn(i);
@@ -1102,8 +1299,10 @@ impl App {
                 }
             }
             typing |= d.typing();
+            seeking |= d.seeking();
         }
         TYPING.set(typing);
+        keys::state(seeking, typing);
         let mut veiled = false;
         if let Some(v) = &mut self.veil {
             v.t += dt.min(0.02);
@@ -1144,6 +1343,11 @@ impl App {
                 self.live[3] |= t.frame(cx, dt);
             }
         }
+        if was[4] {
+            if let Some(p) = &mut self.pick {
+                self.live[4] |= p.frame(cx, dt);
+            }
+        }
         self.work();
         let on = veiled || self.live.iter().any(|l| *l) || self.docks.iter().any(|d| d.on);
         self.last = on.then_some(now);
@@ -1174,6 +1378,10 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--kill") {
         let pids = args.get(i + 1).map_or(vec![], |l| l.split(',').filter_map(|p| p.parse().ok()).collect());
         return procs::kill(pids, false);
+    }
+    // as administrator, for icons that belong to everyone on this PC
+    if has("--tuck") || has("--untuck") {
+        return desk::tuck(&args[1..], has("--tuck"), false);
     }
     unsafe {
         let m = CreateMutexW(None, false, if quiet() { w!("Local\\DockDeskTest") } else { w!("Local\\DockDeskOne") }).unwrap_or_default();
@@ -1253,7 +1461,11 @@ fn start() -> Result<()> {
     MAIN_H.store(main.0 as isize, Relaxed);
     let (tx, rx) = channel();
     let jobs = desk::worker(tx.clone());
-    let _ = jobs.send(Job::List);
+    let mut own = cfg.tucked.clone();
+    if cfg.desk {
+        own.extend((0..cfg.docks.len()).flat_map(|i| cfg.dock(i).all()).cloned());
+    }
+    let _ = jobs.send(Job::List(own));
     let g = Rc::new(Gfx::new()?);
     let (mut sig, mut wall) = (String::new(), None);
     match desk::wall_load("") {
@@ -1271,7 +1483,7 @@ fn start() -> Result<()> {
         drag::accept(d.surf.h);
         docks.push(d);
     }
-    let auto = cx.cfg.auto;
+    let (auto, desk) = (cx.cfg.auto, cx.cfg.desk);
     let mut app = App {
         cx,
         main,
@@ -1285,14 +1497,17 @@ fn start() -> Result<()> {
         menu: None,
         sets: None,
         tasks: None,
+        pick: None,
         tx,
         rx,
-        live: [false; 4],
+        live: [false; 5],
         last: None,
         begun: false,
         listed: false,
         hidden: false,
         auto,
+        desk,
+        wants: vec![],
     };
     if !quiet() {
         app.tray(NIM_ADD);

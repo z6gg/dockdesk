@@ -336,6 +336,7 @@ impl Settings {
                             k.choose("Dock to change", &names, &mut dock);
                             k.ch = was;
                         }
+                        k.toggle("Desktop mode", "Icons stay on the desktop, and only the ones you drag into a dock are in it", &mut c.desk);
                         k.toggle("Show the name", "Double click it on the dock to change it", &mut c.d.title_on);
                         if let Some(b) = k.row("Name", "") {
                             let w = (b.w * 0.5).min(240.0).floor();

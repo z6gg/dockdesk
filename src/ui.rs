@@ -136,7 +136,7 @@ pub enum Did {
 }
 
 pub fn held(vk: u16) -> bool {
-    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk as i32) < 0 }
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk as i32) < 0 }
 }
 
 impl Edit {

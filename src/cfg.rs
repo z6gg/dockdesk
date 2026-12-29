@@ -86,6 +86,14 @@ pub fn gid(key: &str) -> Option<u32> {
     key.strip_prefix("group:")?.parse().ok()
 }
 
+// what a dock held in the other mode: with everything in docks, or with some of it on the desktop
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct Away {
+    tabs: Vec<Tab>,
+    groups: Vec<Group>,
+    tab: usize,
+}
+
 // what belongs to one dock
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
@@ -105,6 +113,7 @@ pub struct Dk {
     pub tabs_on: bool,
     pub tabs_hide: bool,
     pub fit: bool,
+    pub away: Option<Away>,
 }
 
 impl Default for Dk {
@@ -122,6 +131,7 @@ impl Default for Dk {
             tabs_on: false,
             tabs_hide: false,
             fit: false,
+            away: None,
         }
     }
 }
@@ -147,7 +157,14 @@ impl Dk {
         self.tabs.iter_mut().map(|t| &mut t.items).chain(self.groups.iter_mut().map(|g| &mut g.items))
     }
     pub fn drop(&mut self, key: &str) {
+        if let Some(i) = gid(key) {
+            self.groups.retain(|g| g.id != i);
+        }
         self.lists().for_each(|l| l.retain(|k| k != key));
+    }
+    // each icon in it, also the ones in groups
+    pub fn all(&self) -> impl Iterator<Item = &String> {
+        self.tabs.iter().flat_map(|t| &t.items).filter(|k| gid(k).is_none()).chain(self.groups.iter().flat_map(|g| &g.items))
     }
     // a group with one icon left is just that icon again
     pub fn tidy(&mut self) {
@@ -194,6 +211,10 @@ pub struct Cfg {
     #[serde(skip)]
     pub at: usize,
     pub docks: Vec<Dk>,
+    // icons stay on the desktop, except the ones that were put into a dock
+    pub desk: bool,
+    // those, hidden from the desktop
+    pub tucked: Vec<String>,
     pub profs: Vec<Prof>,
 
     pub labels: bool,
@@ -238,6 +259,8 @@ impl Default for Cfg {
             d: Dk::default(),
             at: 0,
             docks: vec![Dk::default()],
+            desk: false,
+            tucked: vec![],
             profs: vec![],
             labels: false,
             side: false,
@@ -342,6 +365,18 @@ impl Cfg {
         } else {
             &self.docks[i]
         }
+    }
+    // to the other mode and what the docks held in it
+    pub fn flip(&mut self) {
+        let d = std::mem::take(&mut self.d);
+        self.docks[self.at] = d;
+        for d in &mut self.docks {
+            let new = d.away.take().unwrap_or_else(|| Away { tabs: d.tabs.iter().map(|t| Tab { items: vec![], ..t.clone() }).collect(), groups: vec![], tab: 0 });
+            let was = Away { tabs: std::mem::replace(&mut d.tabs, new.tabs), groups: std::mem::replace(&mut d.groups, new.groups), tab: d.tab };
+            d.tab = new.tab;
+            d.away = Some(was);
+        }
+        self.d = std::mem::take(&mut self.docks[self.at]);
     }
     pub fn save(&self) {
         let mut c = self.clone();
