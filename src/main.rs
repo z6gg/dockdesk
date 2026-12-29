@@ -766,7 +766,7 @@ impl App {
             }
         }
         cx.dirty = true;
-        self.live = [true; 5];
+        self.live = [true; 6];
     }
 
     // its icons go to another one
@@ -806,7 +806,7 @@ impl App {
         (self.cur, self.asked) = (0, 0);
         cx.dirty = true;
         self.sync();
-        self.live = [true; 5];
+        self.live = [true; 6];
     }
 
     fn to_dock(&mut self, k: &str, from: usize, to: usize, at: Option<(i32, i32)>) {
@@ -1289,7 +1289,7 @@ impl App {
                     d.settle(cx);
                 }
                 cx.dirty = true;
-                self.live = [true; 5];
+                self.live = [true; 6];
                 if self.auto != self.cx.cfg.auto {
                     self.auto = self.cx.cfg.auto;
                 }
@@ -1456,7 +1456,7 @@ impl App {
             Cmd::Mode(m) => {
                 cx.cfg.mode = m;
                 cx.dirty = true;
-                self.live = [true; 5];
+                self.live = [true; 6];
             }
             Cmd::Open(k, admin) => desk::open(k, admin),
             Cmd::Reveal(k) => desk::reveal(k),

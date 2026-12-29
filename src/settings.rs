@@ -309,7 +309,7 @@ impl Settings {
         let (mut page, mut turn, mut scroll, mut tall, mut wheel, mut hint) = (self.page, self.turn, self.scroll, self.tall, self.wheel, self.hint);
         let (mut find, mut name, mut dock) = (std::mem::take(&mut self.find), std::mem::take(&mut self.name), self.dock);
         let me = self.win.surf.h;
-        let (up, logo) = (cx.up.clone(), self.logo.clone());
+        let (upd, logo) = (cx.up.clone(), self.logo.clone());
         let mut out = vec![];
         let mut ch = false;
         let mv = self.win.frame(&g, &look, dt, |u, p, a| {
@@ -359,7 +359,7 @@ impl Settings {
                 g.text(n, r(b.x + 40.0, b.y, (b.w - 44.0).max(0.0), b.h), 13.5, 500, alpha(p.text, (0.72 + 0.28 * on) * (1.0 - slim)), Al::L);
             }
 
-            if let Some(n) = &up.new {
+            if let Some(n) = &upd.new {
                 let b = r(10.0, y0 + ABOUT as f32 * 40.0, sw - 16.0, 36.0);
                 g.fill(r(b.x + mix(b.w - 20.0, 26.0, slim), b.y + mix(14.5, 6.0, slim), 7.0, 7.0), 3.5, p.acc);
                 let b = r(10.0, a.bottom() - 48.0, sw - 16.0, 34.0);
@@ -696,7 +696,7 @@ impl Settings {
                             g.text(&format!("Version {}", update::ver()), r(k.x + 72.0, k.y + 32.0, k.w - 72.0, 20.0), 13.0, 400, p.sub, Al::L);
                             k.y += 74.0;
                         }
-                        let (say, act, cmd) = match (&up.st, &up.new) {
+                        let (say, act, cmd) = match (&upd.st, &upd.new) {
                             (St::Loading(k), _) => (format!("Downloading, {:.0}%", k * 100.0), "", Cmd::Nothing),
                             (St::Checking, _) => ("Looking for a newer version".into(), "", Cmd::Nothing),
                             (St::Failed(e), Some(_)) => (e.to_string(), "Try Again", Cmd::Update),
