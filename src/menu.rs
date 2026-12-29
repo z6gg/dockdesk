@@ -347,6 +347,7 @@ impl Menu {
                 }
             }
             WM_ACTIVATE if w & 0xffff == 0 => self.close(),
+            WM_CLOSE => self.close(),
             WM_KEYDOWN => {
                 let inner = self.inner;
                 let p = match &mut self.sub {

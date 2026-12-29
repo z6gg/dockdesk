@@ -16,6 +16,16 @@ static EDIT: AtomicBool = AtomicBool::new(false);
 static MOVED: AtomicU64 = AtomicU64::new(0);
 static OTHER: AtomicU64 = AtomicU64::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
+static BORN: AtomicBool = AtomicBool::new(false);
+// the menu that's open; any click beside it closes it, whether or not Windows moves the focus
+static MENU: AtomicIsize = AtomicIsize::new(0);
+
+pub fn menu(h: Option<HWND>) {
+    if !crate::quiet() {
+        MENU.store(h.map_or(0, |h| h.0 as isize), Relaxed);
+        nudge();
+    }
+}
 
 pub fn over(h: HWND) {
     if crate::quiet() {
@@ -45,11 +55,15 @@ fn nudge() {
         }
         return;
     }
+    // it looks at everything once it's up
+    if BORN.swap(true, Relaxed) {
+        return;
+    }
     std::thread::spawn(|| unsafe {
         let mut m = MSG::default();
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Relaxed);
-        let mut hook: Option<HHOOK> = None;
+        let (mut hook, mut clicks): (Option<HHOOK>, Option<HHOOK>) = (None, None);
         loop {
             let on = DOCK.load(Relaxed) != 0;
             if on && hook.is_none() {
@@ -57,11 +71,28 @@ fn nudge() {
             } else if let Some(h) = hook.take_if(|_| !on) {
                 let _ = UnhookWindowsHookEx(h);
             }
+            let on = MENU.load(Relaxed) != 0;
+            if on && clicks.is_none() {
+                clicks = SetWindowsHookExW(WH_MOUSE_LL, Some(click), None, 0).ok();
+            } else if let Some(h) = clicks.take_if(|_| !on) {
+                let _ = UnhookWindowsHookEx(h);
+            }
             if GetMessageW(&mut m, None, 0, 0).0 <= 0 {
                 break;
             }
         }
     });
+}
+
+unsafe extern "system" fn click(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let m = MENU.load(Relaxed);
+    if code >= 0 && m != 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+        let at = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
+        if WindowFromPoint(at).0 as isize != m {
+            post_to(HWND(m as _), WM_CLOSE, 0);
+        }
+    }
+    CallNextHookEx(None, code, w, l)
 }
 
 unsafe extern "system" fn key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {

@@ -801,6 +801,7 @@ impl App {
             Ok(m) => self.menu = Some(m),
             Err(e) => log(&format!("menu: {e}")),
         }
+        keys::menu(self.menu.as_ref().map(|m| m.surf.h));
         self.asked = self.cur;
         self.live[1] = true;
         cursor(IDC_ARROW);
@@ -825,8 +826,11 @@ impl App {
                 self.cur = i;
                 let d = &mut self.docks[i];
                 d.on = true;
+                self.live[1] |= self.menu.is_some();
                 match e.m {
                     WM_MOUSEMOVE => d.mouse(cx, e.l),
+                    // beside an open menu a click only closes that
+                    WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.menu.is_some() => self.menu.iter_mut().for_each(|m| m.close()),
                     WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => d.down(cx, e.l, e.m == WM_LBUTTONDBLCLK),
                     WM_LBUTTONUP => d.up(cx),
                     WM_RBUTTONUP => {
@@ -1332,6 +1336,7 @@ impl App {
                         let _ = DestroyWindow(m.surf.h);
                     }
                     self.menu = None;
+                    keys::menu(None);
                 }
             }
         }
