@@ -1,5 +1,5 @@
 use crate::anim::*;
-use crate::cfg::{gid, Group, Tab};
+use crate::cfg::{gid, Group, Look, Tab};
 use crate::desk;
 use crate::fall::Fall;
 use crate::gfx::*;
