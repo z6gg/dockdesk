@@ -22,6 +22,12 @@ fn least(mode: usize) -> f32 {
     [0.94, 0.8, 0.62][mode]
 }
 
+pub fn sink(h: HWND) {
+    unsafe {
+        let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 pub struct Win {
     pub surf: Surf,
     pub s: f32,
@@ -79,9 +85,7 @@ impl Win {
     }
     // back down on the desktop, behind every other window
     pub fn sink(&self) {
-        unsafe {
-            let _ = SetWindowPos(self.surf.h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
+        sink(self.surf.h);
     }
     pub fn at(&self) -> [i32; 4] {
         let mut r = RECT::default();

@@ -396,7 +396,7 @@ impl Settings {
                     0 => {
                         let many = c.docks.len() > 1;
                         if k.on("General") {
-                            if let Some(b) = k.row("Docks", "Each has its own icons, name, size and place. The settings are for all of them") {
+                            if let Some(b) = k.row("Docks", "The settings are the same for all of them") {
                                 let (hit, x) = k.push("docks", b, b.right(), "New Dock");
                                 if hit {
                                     out.push(Cmd::NewDock);

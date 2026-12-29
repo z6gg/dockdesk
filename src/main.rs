@@ -591,6 +591,7 @@ impl App {
         w.show(front);
         if !front {
             w.sink();
+            self.docks.iter().for_each(|d| win::sink(d.surf.h));
         }
         self.cx.dirty |= !std::mem::replace(&mut self.cx.cfg.tasks_on, true);
     }
@@ -941,7 +942,9 @@ impl App {
                         let mut pid = 0;
                         unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
                         if pid != std::process::id() {
+                            // the docks stay below it, as they were
                             t.win.sink();
+                            self.docks.iter().for_each(|d| win::sink(d.surf.h));
                         }
                     }
                 }
