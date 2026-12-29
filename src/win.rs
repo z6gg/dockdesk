@@ -1,11 +1,13 @@
 // a window with a title bar of our own, for the settings and the task manager
-use crate::cfg::Cfg;
+use crate::anim::Sp;
+use crate::cfg::*;
 use crate::gfx::*;
 use crate::ui::*;
 use crate::Cx;
 use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -13,8 +15,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const BAR: f32 = 42.0;
 // the three buttons at the right of the bar
 pub const BTNS: f32 = 118.0;
-// these stay easy to read whatever the dock looks like: never more than 6% see-through
-const MIN: f32 = 0.94;
+// what the task manager has of them: it's left on the desktop, so there's only the X
+pub const ONE: f32 = 46.0;
+// the least there is of the background's own colour, so everything stays easy to read
+fn least(mode: usize) -> f32 {
+    [0.94, 0.8, 0.62][mode]
+}
 
 pub struct Win {
     pub surf: Surf,
@@ -23,6 +29,8 @@ pub struct Win {
     title: &'static str,
     ink: Ink,
     track: bool,
+    one: bool,
+    vis: Sp,
 }
 
 impl Win {
@@ -31,8 +39,24 @@ impl Win {
         let (px, py) = (p.x as f32, p.y as f32);
         let (s, a) = (crate::dock::dpi(px, py), crate::dock::work(px, py));
         let (w, h) = (((w * s) as i32).min(a.right - a.left - 20), ((h * s) as i32).min(a.bottom - a.top - 20));
-        let (x, y) = ((a.left + a.right - w) / 2, (a.top + a.bottom - h) / 2);
-        let hwnd = crate::window(kind, WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 & !WS_SYSMENU.0), WS_EX_NOREDIRECTIONBITMAP, x, y, w, h, None)?;
+        let (mut x, mut y, mut w, mut h) = ((a.left + a.right - w) / 2, (a.top + a.bottom - h) / 2, w, h);
+        let one = kind == crate::TASKS;
+        let (mut st, mut ex, mut owner) = (WS_OVERLAPPEDWINDOW.0 & !WS_SYSMENU.0, WS_EX_NOREDIRECTIONBITMAP, None);
+        let mut s = s;
+        if one {
+            // it belongs to the desktop, like a dock
+            st &= !(WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
+            ex |= WS_EX_TOOLWINDOW;
+            owner = crate::desk::progman();
+            if let Some(q) = cx.cfg.tasks_at {
+                let b = RECT { left: q[0], top: q[1], right: q[0] + q[2], bottom: q[1] + 40 };
+                if !unsafe { MonitorFromRect(&b, MONITOR_DEFAULTTONULL) }.is_invalid() {
+                    [x, y, w, h] = q;
+                    s = crate::dock::dpi((x + w / 2) as f32, (y + h / 2) as f32);
+                }
+            }
+        }
+        let hwnd = crate::window(kind, WINDOW_STYLE(st), ex, x, y, w, h, owner)?;
         unsafe {
             let _ = SetWindowTextW(hwnd, &HSTRING::from(format!("{title} - DockDesk")));
             let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
@@ -43,11 +67,28 @@ impl Win {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
         }
         let surf = cx.g.surf(hwnd, w as u32, h as u32, true)?;
-        Ok(Self { surf, s, ui: Ui { mx: -1.0, my: -1.0, ..Default::default() }, title, ink: Ink::default(), track: false })
+        Ok(Self { surf, s, ui: Ui { mx: -1.0, my: -1.0, ..Default::default() }, title, ink: Ink::default(), track: false, one, vis: Sp { x: 0.0, v: 0.0, to: 1.0 } })
     }
 
-    pub fn show(&self) {
-        crate::show(self.surf.h, true);
+    pub fn show(&mut self, front: bool) {
+        self.vis.to = 1.0;
+        crate::show(self.surf.h, front);
+    }
+    pub fn hide(&mut self) {
+        self.vis.to = 0.0;
+    }
+    // back down on the desktop, behind every other window
+    pub fn sink(&self) {
+        unsafe {
+            let _ = SetWindowPos(self.surf.h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+    pub fn at(&self) -> [i32; 4] {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.surf.h, &mut r);
+        }
+        [r.left, r.top, r.right - r.left, r.bottom - r.top]
     }
 
     pub fn event(&mut self, g: &Gfx, m: u32, w: usize, l: isize) {
@@ -80,6 +121,7 @@ impl Win {
                 }
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => u.keys.push(w as u32),
+            crate::WM_COMBO => u.combos.push((w as u32 >> 16, w as u32 & 0xffff)),
             WM_CHAR => u.chars.extend(char::from_u32(w as u32).filter(|c| !c.is_control())),
             WM_SIZE if w as u32 != SIZE_MINIMIZED => self.surf.size(g, (l & 0xffff) as u32, (l >> 16 & 0xffff) as u32),
             WM_DPICHANGED => {
@@ -104,17 +146,28 @@ impl Win {
         let k = c.look();
         self.surf.live(live_blur(c.mode, k));
         // Windows rounds the corners itself, so the glass goes a bit beyond them
-        g.glass(&self.surf, r(0.0, 0.0, w, h), 8.0, c.mode, k, MIN, None, 1.0, 0.0);
-        let (p, inking) = self.ink.pal(c, 0.2, MIN, dt);
+        let min = least(c.mode);
+        g.glass(&self.surf, r(0.0, 0.0, w, h), 8.0, c.mode, k, min, None, 1.0, 0.0);
+        let (p, inking) = self.ink.pal(c, 0.2, min, dt);
+        let fading = self.vis.step(dt, 18.0);
+        self.surf.fade(self.vis.x.clamp(0.0, 1.0));
+        if self.vis.to == 0.0 && !fading {
+            crate::LEAVING.set(true);
+            unsafe {
+                let _ = ShowWindow(self.surf.h, SW_HIDE);
+            }
+            crate::LEAVING.set(false);
+        }
+        let btns = if self.one { ONE } else { BTNS };
         let u = &mut self.ui;
-        u.moving = inking;
+        u.moving = inking || fading;
         let hwnd = self.surf.h;
-        let title = self.title;
+        let (title, one) = (self.title, self.one);
         self.surf.pen(g, || {
-            g.text(title, r(18.0, 0.0, w - BTNS - 20.0, BAR), 13.0, 600, p.text, Al::L);
+            g.text(title, r(18.0, 0.0, w - btns - 20.0, BAR), 13.0, 600, p.text, Al::L);
             let big = unsafe { IsZoomed(hwnd).as_bool() };
-            for (i, t) in ["\u{E921}", if big { "\u{E923}" } else { "\u{E922}" }, "\u{E8BB}"].iter().enumerate() {
-                let b = r(w - BTNS + 6.0 + i as f32 * 36.0, 8.0, 32.0, 26.0);
+            for (i, t) in ["\u{E921}", if big { "\u{E923}" } else { "\u{E922}" }, "\u{E8BB}"].iter().enumerate().skip(one as usize * 2) {
+                let b = r(w - 112.0 + i as f32 * 36.0, 8.0, 32.0, 26.0);
                 let key = id("bar") + i as u64 * 8;
                 let hit = u.click(key, b);
                 let o = u.over(b) as u8 as f32;

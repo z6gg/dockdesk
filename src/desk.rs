@@ -476,7 +476,7 @@ fn grab(f: &IShellItemImageFactory, px: u32) -> Option<Pic> {
     }
 }
 
-// Mitchell's filter, as wide as it has to be when making something smaller: smooth, without the halos of sharper ones
+// a cubic a bit sharper than Mitchell's (B 0.2, C 0.4), as wide as it has to be when making something smaller: crisp, with hardly any halo
 fn shrink(p: &Pic, w: usize, h: usize) -> Vec<f32> {
     let weigh = |from: usize, to: usize| -> Vec<(usize, Vec<f32>)> {
         let k = from as f32 / to as f32;
@@ -489,9 +489,9 @@ fn shrink(p: &Pic, w: usize, h: usize) -> Vec<f32> {
                     .map(|j| {
                         let x = ((j as f32 - c) / wide).abs();
                         if x < 1.0 {
-                            (7.0 * x * x * x - 12.0 * x * x + 16.0 / 3.0) / 6.0
+                            (7.8 * x * x * x - 13.2 * x * x + 5.6) / 6.0
                         } else if x < 2.0 {
-                            (-7.0 / 3.0 * x * x * x + 12.0 * x * x - 20.0 * x + 32.0 / 3.0) / 6.0
+                            (-2.6 * x * x * x + 13.2 * x * x - 21.6 * x + 11.2) / 6.0
                         } else {
                             0.0
                         }
@@ -699,14 +699,6 @@ fn first(cmd: &str) -> &str {
     }
 }
 
-pub fn app_name(cmd: &str, none: &str) -> String {
-    let e = first(cmd);
-    if e.is_empty() {
-        return none.into();
-    }
-    describe(e).unwrap_or_else(|| Path::new(e).file_stem().map_or(none.into(), |s| s.to_string_lossy().into_owned()))
-}
-
 pub fn reveal(path: String) {
     go(move || {
         let cmd = folder_cmd();
@@ -729,16 +721,11 @@ pub fn reveal(path: String) {
     });
 }
 
-// a program that took over taskmgr.exe (Feather, Process Explorer) is put in front of it by Windows itself
+// whichever one this PC uses: a program that took over taskmgr.exe is put in front of it by Windows itself
 pub fn sys_tasks() {
     go(|| {
         run("", "taskmgr.exe", "");
     });
-}
-
-pub fn sys_tasks_name() -> String {
-    let k = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\taskmgr.exe";
-    app_name(&reg_str(HKEY_LOCAL_MACHINE, k, "Debugger").unwrap_or_default(), "Windows Task Manager")
 }
 
 fn op(what: u32, from: &str, to: &str) -> bool {

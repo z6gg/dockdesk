@@ -62,6 +62,7 @@ pub const WM_DROP: u32 = WM_APP + 5;
 const WM_WALLP: u32 = WM_APP + 6;
 pub const WM_VEIL: u32 = WM_APP + 7;
 pub const WM_TYPE: u32 = WM_APP + 8;
+pub const WM_COMBO: u32 = WM_APP + 9;
 
 const T_START: usize = 1;
 const T_WALL: usize = 2;
@@ -270,6 +271,15 @@ pub fn focus(h: HWND) {
     if !quiet() {
         unsafe {
             let _ = SetForegroundWindow(h);
+            let front = GetForegroundWindow();
+            if front != h && !front.is_invalid() && !IsHungAppWindow(front).as_bool() {
+                // Windows only lets the app in front hand it over, so for a moment this one belongs to it
+                let (me, it) = (GetCurrentThreadId(), GetWindowThreadProcessId(front, None));
+                let _ = AttachThreadInput(me, it, true);
+                let _ = BringWindowToTop(h);
+                let _ = SetForegroundWindow(h);
+                let _ = AttachThreadInput(me, it, false);
+            }
             let _ = SetFocus(Some(h));
         }
     }
@@ -357,8 +367,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 p.flags.0 &= !SWP_HIDEWINDOW.0;
             }
         }
-        WM_SHOWWINDOW if k == DOCK && w.0 == 0 && l.0 != 0 && !LEAVING.get() => return LRESULT(0),
-        WM_WINDOWPOSCHANGED if k == DOCK && !LEAVING.get() && (*(l.0 as *const WINDOWPOS)).flags.0 & SWP_HIDEWINDOW.0 != 0 => {
+        WM_WINDOWPOSCHANGING if k == TASKS && !quiet() => {
+            if !LEAVING.get() {
+                (*(l.0 as *mut WINDOWPOS)).flags.0 &= !SWP_HIDEWINDOW.0;
+            }
+        }
+        WM_SHOWWINDOW if (k == DOCK || k == TASKS) && w.0 == 0 && l.0 != 0 && !LEAVING.get() => return LRESULT(0),
+        WM_WINDOWPOSCHANGED if (k == DOCK || k == TASKS) && !LEAVING.get() && (*(l.0 as *const WINDOWPOS)).flags.0 & SWP_HIDEWINDOW.0 != 0 => {
             let _ = ShowWindowAsync(h, SW_SHOWNA);
         }
         // for tests: an ordinary window is brought back to the screen otherwise
@@ -401,7 +416,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return LRESULT(t as isize);
                 }
             }
-            let bar = y < (win::BAR * s) as i32 && x < w - (win::BTNS * s) as i32;
+            let bar = y < (win::BAR * s) as i32 && x < w - (if k == TASKS { win::ONE } else { win::BTNS } * s) as i32;
             return LRESULT(if bar { HTCAPTION } else { HTCLIENT } as isize);
         }
         WM_NCACTIVATE if framed => return DefWindowProcW(h, m, w, LPARAM(-1)),
@@ -416,6 +431,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         WM_EXITSIZEMOVE => {
             let _ = KillTimer(Some(h), T_MODAL);
+            push();
         }
         WM_TIMER if w.0 == T_MODAL => {
             pump();
@@ -528,11 +544,9 @@ impl App {
         let c = &self.cx.cfg;
         unsafe {
             let _ = UnregisterHotKey(Some(self.main), 1);
-            if c.key_vk != 0 {
-                if let Err(e) = RegisterHotKey(Some(self.main), 1, HOT_KEY_MODIFIERS(c.key_mod) | MOD_NOREPEAT, c.key_vk) {
-                    log(&format!("shortcut {}: {e}", c.key));
-                }
-            }
+            // the Windows key alone, and what Windows or another app has taken, is caught on its way there
+            let own = c.key_vk == 0 || c.key_vk != 0x5b && RegisterHotKey(Some(self.main), 1, HOT_KEY_MODIFIERS(c.key_mod) | MOD_NOREPEAT, c.key_vk).is_ok();
+            keys::want(if own { 0 } else { c.key_mod << 16 | c.key_vk });
         }
     }
 
@@ -550,13 +564,35 @@ impl App {
             again("Explorer went away before the start");
         }
         desk::icons(self.cx.cfg.desk, true);
-        // the big entrance is for when Windows starts, any other time it fades in
-        let anim = self.cx.cfg.intro && age() < 150.0 && std::env::args().all(|a| a != "--again");
+        // the big entrance is for whenever it starts; hiding and showing it later only fades
+        let anim = self.cx.cfg.intro && std::env::args().all(|a| a != "--again");
         for i in 0..self.docks.len() {
             self.cx.cfg.turn(i);
             self.docks[i].enter(&mut self.cx, anim);
         }
         self.live[0] = true;
+        if self.cx.cfg.tasks_on && self.cx.cfg.own_tasks {
+            self.open_tasks(false);
+        }
+    }
+
+    // in front, or down on the desktop where it was left
+    fn open_tasks(&mut self, front: bool) {
+        if self.tasks.is_none() {
+            match Tasks::new(&self.cx, self.tx.clone()) {
+                Ok(t) => self.tasks = Some(t),
+                Err(e) => return log(&format!("tasks: {e}")),
+            }
+        }
+        self.live[3] = true;
+        self.tasks.as_mut().unwrap().frame(&mut self.cx, 0.016);
+        self.dress();
+        let w = &mut self.tasks.as_mut().unwrap().win;
+        w.show(front);
+        if !front {
+            w.sink();
+        }
+        self.cx.dirty |= !std::mem::replace(&mut self.cx.cfg.tasks_on, true);
     }
 
     // what has to stay off the desktop
@@ -677,8 +713,8 @@ impl App {
     fn new_dock(&mut self) {
         let cx = &mut self.cx;
         let n = cx.cfg.docks.len();
-        let d = cfg::Dk { title: format!("Dock {}", n + 1), title_on: cx.cfg.d.title_on, cols: 4.0, rows: 1.0, fit: true, ..Default::default() };
-        cx.cfg.docks.push(d);
+        cx.cfg.docks.push(cfg::Dk { title: format!("Dock {}", n + 1), cols: 4.0, rows: 1.0, ..Default::default() });
+        cx.cfg.same();
         cx.cfg.turn(n);
         match Dock::new(cx) {
             Ok(mut d) => {
@@ -865,6 +901,7 @@ impl App {
             SETS => {
                 if e.m == WM_CLOSE {
                     if let Some(s) = self.sets.take() {
+                        keys::record(None);
                         unsafe {
                             let _ = DestroyWindow(s.win.surf.h);
                         }
@@ -875,15 +912,19 @@ impl App {
                         s.frame(cx, 0.001);
                     }
                     s.win.event(&cx.g, e.m, e.w, e.l);
+                    if e.m == WM_KILLFOCUS {
+                        s.unrecord();
+                    }
                     self.live[2] = true;
                 }
             }
             TASKS => {
                 if e.m == WM_CLOSE {
                     if let Some(t) = self.tasks.take() {
-                        unsafe {
-                            let _ = DestroyWindow(t.win.surf.h);
-                        }
+                        cx.cfg.tasks_at = Some(t.win.at());
+                        cx.cfg.tasks_on = false;
+                        cx.dirty = true;
+                        shut(t.win.surf.h);
                     }
                 } else if let Some(t) = &mut self.tasks {
                     if t.win.ui.rel && e.m == WM_LBUTTONDOWN {
@@ -891,6 +932,18 @@ impl App {
                     }
                     t.win.event(&cx.g, e.m, e.w, e.l);
                     self.live[3] = true;
+                    if e.m == WM_EXITSIZEMOVE {
+                        cx.cfg.tasks_at = Some(t.win.at());
+                        cx.dirty = true;
+                    }
+                    if e.m == WM_ACTIVATE && e.w & 0xffff == 0 && !quiet() {
+                        // not for a menu or another window of ours
+                        let mut pid = 0;
+                        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+                        if pid != std::process::id() {
+                            t.win.sink();
+                        }
+                    }
                 }
             }
             PICK => {
@@ -924,15 +977,20 @@ impl App {
             }
             WM_LIST => self.after(T_LIST, 120),
             WM_DROP => self.after(T_LIST, 250),
-            WM_HOTKEY => self.cx.out.push(Cmd::Settings),
+            // the same keys put them away again
+            WM_HOTKEY => match self.sets.as_ref().filter(|s| unsafe { GetForegroundWindow() } == s.win.surf.h) {
+                Some(s) => post_to(s.win.surf.h, WM_CLOSE, 0),
+                _ => self.cx.out.push(Cmd::Settings),
+            },
             WM_TRAY => match e.l as u32 {
                 WM_LBUTTONUP => self.cx.out.push(Cmd::Settings),
                 WM_RBUTTONUP => {
                     let n = Entry::new;
-                    let hide = if self.hidden { n("Show the dock", "\u{E7B3}", Cmd::Hide) } else { n("Hide the dock", "\u{ED1A}", Cmd::Hide) };
+                    let hide = if self.hidden { n("Show The Dock", "\u{E7B3}", Cmd::Hide) } else { n("Hide The Dock", "\u{ED1A}", Cmd::Hide) };
                     self.popup(vec![
                         n("Settings", "\u{E713}", Cmd::Settings),
                         n("Task Manager", "\u{E9D9}", Cmd::Tasks),
+                        n("Add Dock", "\u{E8A9}", Cmd::NewDock),
                         hide,
                         Entry::line(),
                         n("Quit", "\u{E711}", Cmd::Quit),
@@ -1095,24 +1153,17 @@ impl App {
                 self.live[2] = true;
                 self.sets.as_mut().unwrap().frame(&mut self.cx, 0.016);
                 self.dress();
-                self.sets.as_ref().unwrap().win.show();
+                self.sets.as_mut().unwrap().win.show(true);
             }
             Cmd::Tasks if !cx.cfg.own_tasks => desk::sys_tasks(),
-            Cmd::Tasks => {
-                if self.tasks.is_none() {
-                    match Tasks::new(cx, self.tx.clone()) {
-                        Ok(t) => self.tasks = Some(t),
-                        Err(e) => return log(&format!("tasks: {e}")),
-                    }
-                }
-                self.live[3] = true;
-                self.tasks.as_mut().unwrap().frame(&mut self.cx, 0.016);
-                self.dress();
-                self.tasks.as_ref().unwrap().win.show();
-            }
+            Cmd::Tasks => self.open_tasks(true),
             Cmd::Quit if self.quit => {}
             Cmd::Quit => {
                 self.docks.iter_mut().for_each(|d| d.show(false));
+                if let Some(t) = &mut self.tasks {
+                    t.win.hide();
+                    self.live[3] = true;
+                }
                 self.tray(NIM_DELETE);
                 let l = self.owned();
                 self.cx.cfg.tucked.clear();
@@ -1131,6 +1182,14 @@ impl App {
             Cmd::Hide => {
                 self.hidden = !self.hidden;
                 self.docks.iter_mut().for_each(|d| d.show(!self.hidden));
+                if let Some(t) = &mut self.tasks {
+                    if self.hidden {
+                        t.win.hide();
+                    } else {
+                        t.win.show(false);
+                    }
+                    self.live[3] = true;
+                }
                 desk::icons(self.hidden || self.cx.cfg.desk, true);
             }
             Cmd::Changed => {
@@ -1158,6 +1217,10 @@ impl App {
             Cmd::Replay => {
                 if std::mem::take(&mut self.hidden) {
                     desk::icons(cx.cfg.desk, true);
+                    if let Some(t) = &mut self.tasks {
+                        t.win.show(false);
+                        self.live[3] = true;
+                    }
                 }
                 for (i, d) in self.docks.iter_mut().enumerate() {
                     cx.cfg.turn(i);
@@ -1195,7 +1258,7 @@ impl App {
                 self.live[4] = true;
                 self.pick.as_mut().unwrap().frame(cx, 0.016);
                 self.dress();
-                self.pick.as_ref().unwrap().win.show();
+                self.pick.as_mut().unwrap().win.show(true);
             }
             Cmd::PickDone => {
                 if let Some(p) = self.pick.take() {
@@ -1255,6 +1318,7 @@ impl App {
                     Flag::Desk => &mut cx.cfg.desk,
                 };
                 *v = !*v;
+                cx.cfg.same();
                 self.run(Cmd::Changed);
             }
             Cmd::Mode(m) => {

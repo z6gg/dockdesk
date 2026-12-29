@@ -221,7 +221,7 @@ impl Gfx {
             dev.CreateVertexShader(&compile(s!("vs"), s!("vs_5_0"))?, None::<&ID3D11ClassLinkage>, Some(&mut vs))?;
             dev.CreatePixelShader(&compile(s!("ps"), s!("ps_5_0"))?, None::<&ID3D11ClassLinkage>, Some(&mut ps))?;
             dev.CreateBuffer(
-                &D3D11_BUFFER_DESC { ByteWidth: 144, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() },
+                &D3D11_BUFFER_DESC { ByteWidth: 176, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() },
                 None,
                 Some(&mut cb),
             )?;
@@ -405,6 +405,11 @@ impl Gfx {
     // --- the glass itself; rect in dips, off: where the surface sits on the backdrop, in pixels
     #[allow(clippy::too_many_arguments)]
     pub fn glass(&self, f: &Surf, a: R, rad: f32, mode: usize, k: &Look, min: f32, back: Option<(&Back, f32, f32)>, fade: f32, shadow: f32) {
+        self.glass2(f, a, rad, mode, k, min, back, fade, shadow, None);
+    }
+    // bump: a second piece it has grown, and that one's radius
+    #[allow(clippy::too_many_arguments)]
+    pub fn glass2(&self, f: &Surf, a: R, rad: f32, mode: usize, k: &Look, min: f32, back: Option<(&Back, f32, f32)>, fade: f32, shadow: f32, bump: Option<(R, f32)>) {
         let s = self.s.get();
         if let Some((b, ..)) = back {
             self.soften(b, k.blur * s);
@@ -421,7 +426,8 @@ impl Gfx {
             let n = x.hypot(y).max(1.0);
             (lx, ly) = (x / n, y / n);
         }
-        let p: [f32; 36] = [
+        let (t, tr) = bump.unwrap_or_default();
+        let p: [f32; 44] = [
             a.x * s,
             a.y * s,
             a.w * s,
@@ -458,8 +464,17 @@ impl Gfx {
             ink[1],
             ink[2],
             k.small as u8 as f32,
+            t.x * s,
+            t.y * s,
+            t.w * s,
+            t.h * s,
+            tr * s,
+            bump.is_some() as u8 as f32,
+            12.0 * s,
+            0.0,
         ];
-        let e = a.grow(if shadow > 0.0 { SHADOW } else { 2.0 });
+        let e = if bump.is_some() { a.join(&t) } else { a };
+        let e = e.grow(if shadow > 0.0 { SHADOW } else { 2.0 });
         unsafe {
             let dc = &self.dc;
             dc.UpdateSubresource(&self.cb, 0, None, p.as_ptr() as _, 0, 0);
@@ -694,6 +709,9 @@ impl Surf {
 
     pub fn fade(&self, k: f32) {
         let _ = self.vis.SetOpacity(k);
+        if let Some(v) = &self.live {
+            let _ = v.SetOpacity(k);
+        }
     }
 
     pub fn live(&self, on: bool) {

@@ -44,12 +44,12 @@ impl Default for Look {
 pub fn look(mode: usize) -> Look {
     let l = Look {
         color: 0x1b1b1f,
-        opacity: 1.0,
-        blur: 30.0,
+        opacity: 0.93,
+        blur: 0.0,
         sat: 1.0,
         bright: 1.0,
         border: 0.35,
-        line: true,
+        line: false,
         line_w: 1.0,
         line_own: false,
         line_c: 0xffffff,
@@ -64,8 +64,8 @@ pub fn look(mode: usize) -> Look {
         small: false,
     };
     match mode {
-        ACRYLIC => Look { opacity: 0.6, blur: 40.0, sat: 1.35, ..l },
-        GLASS => Look { opacity: 0.16, blur: 5.0, sat: 1.25, bright: 1.04, line: false, tint: 0.12, frost: 0.08, refract: 34.0, disp: 0.18, spec: 0.75, ..l },
+        ACRYLIC => Look { opacity: 0.6, blur: 40.0, sat: 1.35, line: true, ..l },
+        GLASS => Look { opacity: 0.16, blur: 5.0, sat: 1.25, bright: 1.04, tint: 0.12, frost: 0.08, refract: 34.0, disp: 0.18, spec: 0.75, ..l },
         _ => l,
     }
 }
@@ -204,7 +204,25 @@ pub struct Prof {
 }
 
 // what a profile keeps
-const STYLE: [&str; 13] = ["icon", "gap", "pad", "radius", "shadow", "margin", "labels", "mode", "looks", "acc_on", "acc_win", "acc", "kind"];
+const STYLE: [&str; 17] = [
+    "icon",
+    "gap",
+    "pad",
+    "radius",
+    "shadow",
+    "margin",
+    "labels",
+    "mode",
+    "looks",
+    "acc_on",
+    "acc_win",
+    "acc",
+    "kind",
+    "name_size",
+    "name_side",
+    "name_back",
+    "name_round",
+];
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
@@ -255,6 +273,15 @@ pub struct Cfg {
     pub delay: f32,
     pub speed: f32,
     pub own_tasks: bool,
+    // the task manager is left open on the desktop: there or not, and where
+    pub tasks_on: bool,
+    pub tasks_at: Option<[i32; 4]>,
+
+    // the name of a dock: 0 left, 1 middle, 2 right; and 0 on the background, 1 on nothing, 2 on a piece of its own
+    pub name_size: f32,
+    pub name_side: usize,
+    pub name_back: usize,
+    pub name_round: f32,
 }
 
 impl Default for Cfg {
@@ -266,7 +293,7 @@ impl Default for Cfg {
             desk: false,
             tucked: vec![],
             profs: vec![],
-            labels: false,
+            labels: true,
             side: false,
             side_one: true,
             tips: true,
@@ -274,8 +301,8 @@ impl Default for Cfg {
             icon: 48.0,
             gap: 18.0,
             pad: 10.0,
-            radius: 22.0,
-            shadow: 0.35,
+            radius: 7.0,
+            shadow: 0.0,
             sizing: true,
             size_snap: true,
             edge_snap: false,
@@ -295,6 +322,12 @@ impl Default for Cfg {
             delay: 3.0,
             speed: 1.0,
             own_tasks: true,
+            tasks_on: false,
+            tasks_at: None,
+            name_size: 14.0,
+            name_side: 1,
+            name_back: 0,
+            name_round: 10.0,
         }
     }
 }
@@ -353,7 +386,15 @@ impl Cfg {
         c.mode = c.mode.min(2);
         c.at = 0;
         c.d = std::mem::take(&mut c.docks[0]);
+        c.same();
         c
+    }
+    // what's a setting is the same for every dock
+    pub fn same(&mut self) {
+        let d = &self.d;
+        for o in &mut self.docks {
+            (o.title_on, o.tabs_on, o.tabs_hide, o.fit) = (d.title_on, d.tabs_on, d.tabs_hide, d.fit);
+        }
     }
     // makes another dock the one that's read and changed
     pub fn turn(&mut self, i: usize) {

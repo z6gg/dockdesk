@@ -9,16 +9,11 @@ use crate::{Cmd, Cx};
 use windows::core::Result;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-const PAGES: [(&str, &str); 5] = [("Dock", "\u{E8A9}"), ("Size and place", "\u{E9A6}"), ("Appearance", "\u{E790}"), ("Profiles", "\u{E748}"), ("System", "\u{E770}")];
+const PAGES: [(&str, &str); 4] = [("Dock", "\u{E8A9}"), ("Size And Place", "\u{E9A6}"), ("Appearance", "\u{E790}"), ("System", "\u{E770}")];
 
 // the tabs of each page
-const TABS: [&[&str]; 5] = [
-    &["General", "Name and tabs", "Icons"],
-    &["Icons", "Size", "Scrolling", "Place"],
-    &["Background", "Glass", "Edges", "Colors", "Animation"],
-    &["Yours", "Ready made"],
-    &[],
-];
+const TABS: [&[&str]; 4] =
+    [&["General", "Name", "Tabs", "Icons"], &["Icons", "Size", "Scrolling", "Place"], &["Background", "Glass", "Edges", "Colors", "Animation", "Profiles"], &[]];
 
 pub struct Settings {
     pub win: Win,
@@ -36,7 +31,6 @@ pub struct Settings {
     hint: &'static str,
     find: String,
     name: String,
-    tasks: String,
 }
 
 // one column of rows: a label on the left, whatever it controls on the right
@@ -73,6 +67,13 @@ impl Col<'_> {
             self.y += 34.0;
         }
         true
+    }
+    // a name above a few rows
+    fn label(&mut self, t: &str) {
+        if self.find.is_empty() {
+            self.g.text(t, r(self.x, self.y + 14.0, self.w, 24.0), 12.5, 600, self.p.sub, Al::L);
+            self.y += 40.0;
+        }
     }
     fn row(&mut self, t: &str, sub: &str) -> Option<R> {
         self.row_if(t, sub, true)
@@ -238,7 +239,7 @@ fn pct(v: f32) -> String {
 fn ready() -> Vec<(&'static str, Cfg)> {
     let d = Cfg { docks: vec![], ..Cfg::default() };
     let set = |mode: usize, f: &dyn Fn(&mut Cfg, &mut Look)| {
-        let mut c = Cfg { mode, ..d.clone() };
+        let mut c = Cfg { mode, radius: 22.0, shadow: 0.35, labels: false, ..d.clone() };
         let mut l = look(mode);
         f(&mut c, &mut l);
         c.looks[mode] = l;
@@ -246,17 +247,19 @@ fn ready() -> Vec<(&'static str, Cfg)> {
     };
     vec![
         ("Default", d.clone()),
-        ("Paper", set(SOLID, &|c, l| (l.color, c.shadow, c.radius) = (0xf5f5f7, 0.25, 18.0))),
-        ("Midnight", set(SOLID, &|c, l| (l.color, c.acc_on, c.acc_win, c.acc) = (0x131a2e, true, false, 0x5b8cff))),
+        ("Glass", set(GLASS, &|_, l| (l.opacity, l.blur, l.frost, l.depth) = (0.24, 22.0, 0.0, 29.0))),
         ("Smoke", set(ACRYLIC, &|_, l| (l.opacity, l.blur) = (0.5, 55.0))),
         ("Milk", set(ACRYLIC, &|_, l| (l.color, l.opacity, l.blur) = (0xf7f7fa, 0.62, 50.0))),
-        ("Clear glass", set(GLASS, &|c, l| (l.opacity, l.blur, l.refract, c.radius) = (0.08, 3.0, 46.0, 26.0))),
-        ("Frosted glass", set(GLASS, &|_, l| (l.frost, l.blur, l.opacity) = (0.45, 22.0, 0.24))),
+        ("Clear Glass", set(GLASS, &|c, l| (l.opacity, l.blur, l.refract, c.radius) = (0.08, 3.0, 46.0, 26.0))),
+        ("Frosted Glass", set(GLASS, &|_, l| (l.frost, l.blur, l.opacity) = (0.45, 22.0, 0.24))),
     ]
 }
 
 // a key that works from anywhere, as Windows calls it
 fn key_name(vk: u32) -> String {
+    if vk == 0x5b {
+        return "Win".into();
+    }
     unsafe {
         let ext = matches!(vk, 0x21..=0x28 | 0x2c..=0x2e) as u32;
         let mut b = [0u16; 40];
@@ -280,8 +283,14 @@ impl Settings {
             hint: "",
             find: String::new(),
             name: String::new(),
-            tasks: desk::sys_tasks_name(),
         })
+    }
+
+    // nobody is pressing keys for it any more
+    pub fn unrecord(&mut self) {
+        if self.win.ui.focus == id("key") {
+            self.win.ui.focus = 0;
+        }
     }
 
     pub fn frame(&mut self, cx: &mut Cx, dt: f32) -> bool {
@@ -293,7 +302,7 @@ impl Settings {
         let (mut tab, mut swap) = (self.tab, self.swap);
         let (mut page, mut turn, mut scroll, mut tall, mut wheel, mut hint) = (self.page, self.turn, self.scroll, self.tall, self.wheel, self.hint);
         let (mut find, mut name, mut dock) = (std::mem::take(&mut self.find), std::mem::take(&mut self.name), self.dock);
-        let tasks = &self.tasks;
+        let me = self.win.surf.h;
         let mut out = vec![];
         let mut ch = false;
         let mv = self.win.frame(&g, &look, dt, |u, p, a| {
@@ -387,8 +396,8 @@ impl Settings {
                     0 => {
                         let many = c.docks.len() > 1;
                         if k.on("General") {
-                            if let Some(b) = k.row("Docks", "Each has its own icons, name, tabs, size and place") {
-                                let (hit, x) = k.push("docks", b, b.right(), "New dock");
+                            if let Some(b) = k.row("Docks", "Each has its own icons, name, size and place. The settings are for all of them") {
+                                let (hit, x) = k.push("docks", b, b.right(), "New Dock");
                                 if hit {
                                     out.push(Cmd::NewDock);
                                 }
@@ -397,75 +406,83 @@ impl Settings {
                                 }
                             }
                         }
-                        if many && (k.on("General") || k.on("Name and tabs")) {
+                        if many && (k.on("General") || k.on("Name")) {
                             let names: Vec<String> = (0..c.docks.len()).map(|i| c.dock(i).title.clone()).collect();
                             let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
                             let was = k.ch;
-                            k.choose("Dock to change", &names, &mut dock);
+                            k.choose("Dock To Change", &names, &mut dock);
                             k.ch = was;
                         }
                         if k.on("General") {
-                            k.toggle("Desktop mode", "Icons stay on the desktop, and only the ones you drag into a dock are in it", &mut c.desk);
+                            k.toggle("Desktop Mode", "Icons stay on the desktop, and only the ones you drag into a dock are in it", &mut c.desk);
                         }
-                        if k.on("Name and tabs") {
-                            k.toggle("Show the name", "Double click it on the dock to change it", &mut c.d.title_on);
+                        if k.on("Name") {
+                            k.toggle("Show The Name", "Double click it on the dock to change it", &mut c.d.title_on);
                             if let Some(b) = k.row("Name", "") {
                                 let w = (b.w * 0.5).min(240.0).floor();
                                 k.ch |= k.u.field(&g, p, id("name"), r(b.right() - w, b.y + 6.0, w, 32.0), &mut c.d.title, "Desktop");
                             }
+                            k.slide("Name Size", &mut c.name_size, 10.0, 30.0, 14.0, 1.0, px);
+                            k.choose("Name Position", &["Left", "Center", "Right"], &mut c.name_side);
+                            k.choose("Name Background", &["Full", "None", "Only The Name"], &mut c.name_back);
+                            if c.name_back == 2 {
+                                k.slide("Name Corner Radius", &mut c.name_round, 0.0, 30.0, 10.0, 1.0, px);
+                            }
+                        }
+                        if k.on("Tabs") {
                             k.toggle("Tabs", "Below the name. Right click one to manage them", &mut c.d.tabs_on);
                             let on = c.d.tabs_on;
-                            k.toggle_if("Only show tabs when pointing at the top", "They slide out when the mouse is at the dock's top edge", &mut c.d.tabs_hide, on);
+                            k.toggle_if("Only Show Tabs When Pointing At The Top", "They slide out when the mouse is at the dock's top edge", &mut c.d.tabs_hide, on);
                         }
                         if k.on("Icons") {
-                            k.toggle("Names under icons", "", &mut c.labels);
+                            k.toggle("Names Under Icons", "", &mut c.labels);
                             let on = !c.labels;
-                            k.toggle_if("Show an icon's name when pointing at it", if on { "" } else { "The names are already under the icons" }, &mut c.tips, on);
-                            k.toggle("Open with a single click", "", &mut c.single);
+                            k.toggle_if("Show An Icon's Name When Pointing At It", if on { "" } else { "The names are already under the icons" }, &mut c.tips, on);
+                            k.toggle("Open With A Single Click", "", &mut c.single);
                         }
                     }
                     1 => {
                         let d = Cfg::default();
                         if k.on("Icons") {
-                            k.slide("Icon size", &mut c.icon, 20.0, 128.0, d.icon, 2.0, px);
-                            k.slide("Space between icons", &mut c.gap, 2.0, 60.0, d.gap, 1.0, px);
-                            k.slide("Space around them", &mut c.pad, 0.0, 40.0, d.pad, 1.0, px);
+                            k.slide("Icon Size", &mut c.icon, 20.0, 128.0, d.icon, 2.0, px);
+                            k.slide("Space Between Icons", &mut c.gap, 2.0, 60.0, d.gap, 1.0, px);
+                            k.slide("Space Around Them", &mut c.pad, 0.0, 40.0, d.pad, 1.0, px);
                         }
                         if k.on("Size") {
-                            k.toggle("Make dock fit all items", "It gets as many rows as its icons need, and never has to scroll", &mut c.d.fit);
+                            k.toggle("Make Dock Fit All Items", "It gets as many rows as its icons need, and never has to scroll", &mut c.d.fit);
                             k.toggle("Resizing", "Drag any edge or corner of the dock", &mut c.sizing);
-                            k.toggle("Snap the size to whole rows and columns", "", &mut c.size_snap);
+                            k.toggle("Snap The Size To Whole Rows And Columns", "", &mut c.size_snap);
                         }
                         if k.on("Scrolling") {
-                            k.toggle("Always scroll sideways", "When there are more icons than fit", &mut c.side);
+                            k.toggle("Always Scroll Sideways", "When there are more icons than fit", &mut c.side);
                             let on = !c.side;
-                            k.toggle_if("Scroll sideways with a single row", "Docks with more rows scroll up and down", &mut c.side_one, on);
+                            k.toggle_if("Scroll Sideways With A Single Row", "Docks with more rows scroll up and down", &mut c.side_one, on);
                         }
                         if k.on("Place") {
-                            if k.toggle("Snap to the edges of the screen", "Top, left, right and bottom", &mut c.edge_snap) && !c.edge_snap {
+                            if k.toggle("Screen Edges Only", "Docks can't be anywhere but at the top, left, right or bottom", &mut c.edge_snap) && !c.edge_snap {
                                 c.d.stick = 0;
                                 c.docks.iter_mut().for_each(|d| d.stick = 0);
                             }
-                            k.slide("Distance from the edge", &mut c.margin, 0.0, 60.0, d.margin, 1.0, px);
-                            k.toggle("Lock in place", "Can't be moved or resized", &mut c.locked);
+                            k.slide("Distance From The Edge", &mut c.margin, 0.0, 60.0, d.margin, 1.0, px);
+                            k.toggle("Lock In Place", "Can't be moved or resized", &mut c.locked);
                         }
                     }
                     2 => {
                         if k.on("Background") {
-                            k.choose("Style", &["Solid", "Acrylic", "Liquid glass"], &mut c.mode);
+                            k.choose("Style", &["Solid", "Acrylic", "Liquid Glass"], &mut c.mode);
                         }
                         let m = c.mode;
                         let d = crate::cfg::look(m);
                         let l = &mut c.looks[m];
                         if k.on("Background") {
-                            k.colour("Background color", &mut l.color);
+                            k.colour("Background Color", &mut l.color);
                             let mut t = 1.0 - l.opacity;
                             k.slide("Transparency", &mut t, 0.0, 1.0, 1.0 - d.opacity, 0.01, pct);
                             l.opacity = 1.0 - t;
                             k.slide("Blur", &mut l.blur, 0.0, 100.0, d.blur, 1.0, px);
                             k.slide("Saturation", &mut l.sat, 0.0, 2.5, d.sat, 0.01, pct);
                             k.slide("Brightness", &mut l.bright, 0.3, 1.8, d.bright, 0.01, pct);
-                            if k.button("Back to how this style came", "", "Reset") {
+                            if k.button("Back To How This Style Came", "", "Reset") {
                                 *l = d.clone();
                                 k.ch = true;
                             }
@@ -474,51 +491,49 @@ impl Settings {
                             k.slide("Tint", &mut l.tint, 0.0, 1.0, d.tint, 0.01, pct);
                             k.slide("Frost", &mut l.frost, 0.0, 1.0, d.frost, 0.01, pct);
                             k.slide("Refraction", &mut l.refract, 0.0, 100.0, d.refract, 1.0, px);
-                            k.slide("Edge depth", &mut l.depth, 4.0, 90.0, d.depth, 1.0, px);
-                            k.slide("Color split", &mut l.disp, 0.0, 1.0, d.disp, 0.01, pct);
+                            k.slide("Edge Depth", &mut l.depth, 4.0, 90.0, d.depth, 1.0, px);
+                            k.slide("Color Split", &mut l.disp, 0.0, 1.0, d.disp, 0.01, pct);
                             k.slide("Highlight", &mut l.spec, 0.0, 1.5, d.spec, 0.01, pct);
-                            k.toggle("Light follows the position", "The reflection moves with the dock, as if the light stood still", &mut l.roam);
+                            k.toggle("Light Follows The Position", "The reflection moves with the dock, as if the light stood still", &mut l.roam);
                             if !l.roam {
-                                k.slide("Light direction", &mut l.angle, 0.0, 360.0, d.angle, 1.0, |v| format!("{v:.0}\u{b0}"));
+                                k.slide("Light Direction", &mut l.angle, 0.0, 360.0, d.angle, 1.0, |v| format!("{v:.0}\u{b0}"));
                             }
                         }
                         if k.on("Edges") {
-                            k.slide("Corner radius", &mut c.radius, 0.0, 60.0, Cfg::default().radius, 1.0, px);
-                            k.slide("Shadow", &mut c.shadow, 0.0, 1.0, 0.35, 0.01, pct);
+                            k.slide("Corner Radius", &mut c.radius, 0.0, 60.0, Cfg::default().radius, 1.0, px);
+                            k.slide("Shadow", &mut c.shadow, 0.0, 1.0, Cfg::default().shadow, 0.01, pct);
                             k.toggle("Outline", "A line around the dock and the menus", &mut l.line);
                             if l.line {
-                                k.slide("Outline strength", &mut l.border, 0.05, 1.0, d.border, 0.01, pct);
-                                k.slide("Outline width", &mut l.line_w, 0.5, 8.0, d.line_w, 0.5, |v| format!("{v:.1} px"));
-                                k.toggle("Outline in its own color", "", &mut l.line_own);
+                                k.slide("Outline Strength", &mut l.border, 0.05, 1.0, d.border, 0.01, pct);
+                                k.slide("Outline Width", &mut l.line_w, 0.5, 8.0, d.line_w, 0.5, |v| format!("{v:.1} px"));
+                                k.toggle("Outline In Its Own Color", "", &mut l.line_own);
                                 if l.line_own {
-                                    k.colour("Outline color", &mut l.line_c);
+                                    k.colour("Outline Color", &mut l.line_c);
                                 }
                             }
                         }
                         if k.on("Colors") {
-                            k.toggle("Use a secondary color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
+                            k.toggle("Use A Secondary Color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
                             if c.acc_on {
-                                k.toggle("Follow the Windows accent color", "", &mut c.acc_win);
+                                k.toggle("Follow The Windows Accent Color", "", &mut c.acc_win);
                                 if !c.acc_win {
                                     k.colour("Color", &mut c.acc);
                                 }
                             }
                         }
                         if k.on("Animation") {
-                            k.toggle("Animation when Windows starts", "Hiding, showing and starting it later only fade", &mut c.intro);
+                            k.toggle("Animation When It Starts", "With Windows, or whenever the app starts. Hiding and showing the dock only fades", &mut c.intro);
                             if k.choose("Animation", &INTROS, &mut c.kind) {
                                 out.push(Cmd::Replay);
                             }
-                            if k.button("See it", "", "Play") {
+                            if k.button("See It", "", "Play") {
                                 out.push(Cmd::Replay);
                             }
-                            k.slide("Wait before it", &mut c.delay, 0.0, 20.0, 3.0, 0.5, |v| format!("{v:.1} s"));
-                            k.slide("Speed of all animations", &mut c.speed, 0.4, 2.0, 1.0, 0.05, |v| format!("{v:.2}x"));
+                            k.slide("Wait Before It When Windows Starts", &mut c.delay, 0.0, 20.0, 3.0, 0.5, |v| format!("{v:.1} s"));
+                            k.slide("Speed Of All Animations", &mut c.speed, 0.4, 2.0, 1.0, 0.05, |v| format!("{v:.2}x"));
                         }
-                    }
-                    3 => {
-                        if k.on("Yours") {
-                            if let Some(b) = k.row("Save how it looks now", "Sizes, background, colors and the start animation") {
+                        if k.on("Profiles") {
+                            if let Some(b) = k.row("Save How It Looks Now", "Sizes, background, colors and the start animation") {
                                 let (hit, x) = k.push("save", b, b.right(), "Save");
                                 let w = (b.w * 0.34).clamp(90.0, 190.0).floor();
                                 k.u.field(&g, p, id("prof"), r(x - w - 8.0, b.y + 12.0, w, 32.0), &mut name, "Name");
@@ -540,9 +555,9 @@ impl Settings {
                             }
                         }
                         let (mut wear, mut del) = (None, None);
-                        for i in 0..if k.on("Yours") { c.profs.len() } else { 0 } {
+                        for i in 0..if k.on("Profiles") { c.profs.len() } else { 0 } {
                             let (n, on) = (c.profs[i].name.clone(), look.profs.get(i).is_some_and(|q| look.wears(&q.set)));
-                            if let Some(b) = k.row(&n, if on { "In use" } else { "" }) {
+                            if let Some(b) = k.row(&n, if on { "In Use" } else { "" }) {
                                 let key = format!("prof {i}");
                                 let (hit, x) = k.push(&key, b, b.right(), "Delete");
                                 if hit {
@@ -560,10 +575,13 @@ impl Settings {
                                 }
                             }
                         }
-                        for (n, q) in if k.on("Ready made") { ready() } else { vec![] } {
+                        if k.on("Profiles") {
+                            k.label("Ready Made");
+                        }
+                        for (n, q) in if k.on("Profiles") { ready() } else { vec![] } {
                             let set = q.style();
                             let on = look.wears(&set);
-                            if let Some(b) = k.row(n, if on { "In use" } else { "" }) {
+                            if let Some(b) = k.row(n, if on { "In Use" } else { "" }) {
                                 if !on && k.push(n, b, b.right(), "Use").0 {
                                     wear = Some(set);
                                 }
@@ -579,13 +597,13 @@ impl Settings {
                         }
                     }
                     _ => {
-                        if k.toggle("Start with Windows", "", &mut c.auto) {
+                        if k.toggle("Start With Windows", "", &mut c.auto) {
                             desk::autostart(c.auto);
                         }
-                        if let Some(b) = k.row("Shortcut for the settings", if hint.is_empty() { "Works from anywhere" } else { hint }) {
+                        if let Some(b) = k.row("Shortcut For The Settings", if hint.is_empty() { "Works from anywhere" } else { hint }) {
                             let on = k.u.focus == id("key");
                             let t = if on {
-                                "Press the keys"
+                                "Press The Keys"
                             } else if c.key.is_empty() {
                                 "None"
                             } else {
@@ -601,10 +619,19 @@ impl Settings {
                             }
                             if on {
                                 g.stroke(q.grow(-0.5), 8.0, p.acc, 1.2);
-                                for vk in std::mem::take(&mut k.u.keys) {
-                                    let mods = [(0x11, "Ctrl", MOD_CONTROL.0), (0x12, "Alt", MOD_ALT.0), (0x10, "Shift", MOD_SHIFT.0), (0x5b, "Win", MOD_WIN.0)];
-                                    let held: Vec<_> = mods.iter().filter(|m| held(m.0)).collect();
+                                let mods = [(0x11, "Ctrl", MOD_CONTROL.0), (0x12, "Alt", MOD_ALT.0), (0x10, "Shift", MOD_SHIFT.0), (0x5b, "Win", MOD_WIN.0)];
+                                // from the keyboard itself, or the plain way when that can't be had
+                                let now: u32 = mods.iter().filter(|m| held(m.0)).map(|m| m.2).sum();
+                                let l: Vec<(u32, u32)> = std::mem::take(&mut k.u.keys).into_iter().map(|vk| (now, vk)).chain(std::mem::take(&mut k.u.combos)).collect();
+                                for (down, vk) in l.into_iter().filter(|l| l.0 != 0 || !matches!(l.1, 0x10..=0x12 | 0x5c)) {
+                                    let held: Vec<_> = mods.iter().filter(|m| down & m.2 != 0).collect();
                                     match vk {
+                                        0x5b if down == 0 => {
+                                            (c.key, c.key_mod, c.key_vk) = (key_name(vk), 0, vk);
+                                            k.u.focus = 0;
+                                            hint = "Start won't open with it any more. Backspace removes it";
+                                            k.ch = true;
+                                        }
                                         0x10..=0x12 | 0x5b | 0x5c => {}
                                         0x1b => k.u.focus = 0,
                                         0x08 | 0x2e if held.is_empty() => {
@@ -627,7 +654,7 @@ impl Settings {
                             }
                         }
                         let mut sys = !c.own_tasks;
-                        k.toggle("Use the default task manager", &format!("Opens {tasks} instead of the one built in here"), &mut sys);
+                        k.toggle("Use The Default Task Manager", "Opens the one Windows uses on this PC, instead of the one built in here", &mut sys);
                         c.own_tasks = !sys;
                         if k.button("Task Manager", "", "Open") {
                             out.push(Cmd::Tasks);
@@ -655,7 +682,9 @@ impl Settings {
         (self.page, self.turn, self.scroll, self.tall, self.wheel, self.hint) = (page, turn, scroll, tall, wheel, hint);
         (self.find, self.name, self.dock) = (find, name, dock);
         (self.tab, self.swap) = (tab, swap);
+        crate::keys::record((self.win.ui.focus == id("key")).then_some(me));
         if ch {
+            c.same();
             cx.cfg = c;
             cx.out.push(Cmd::Changed);
         }

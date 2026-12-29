@@ -357,6 +357,8 @@ pub struct Ui {
     pub wheel: f32,
     pub keys: Vec<u32>,
     pub chars: Vec<char>,
+    // shortcuts pressed while one is asked for: what's held, and the key
+    pub combos: Vec<(u32, u32)>,
     pub dt: f32,
     pub moving: bool,
     pub hand: bool,
@@ -407,6 +409,7 @@ impl Ui {
         }
         (self.hit, self.rel, self.dbl, self.right, self.wheel) = (false, false, false, false, 0.0);
         self.keys.clear();
+        self.combos.clear();
         self.chars.clear();
     }
 

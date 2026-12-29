@@ -8,6 +8,8 @@ cbuffer P : register(b0) {
     float4 s;  // saturation, brightness, shadow, shadow size px
     float4 z;  // outline, pixels per dip, its width, 1 for a color of its own
     float4 o;  // that color
+    float4 t;  // a second piece grown together with it, px
+    float4 e;  // its radius, 1 when there is one, how softly they meet
 };
 Texture2D soft : register(t0);
 SamplerState sm : register(s0);
@@ -22,6 +24,15 @@ float sd(float2 p, float2 h, float k) {
     return length(max(q, 0)) + min(max(q.x, q.y), 0) - k;
 }
 
+// the outline, with the piece the name is on
+float shape(float2 p, float2 h, float k) {
+    float d = sd(p, h, k);
+    if (e.y < .5) return d;
+    float2 q = t.zw * .5;
+    float d2 = sd(p + r.xy + h - t.xy - q, q, min(e.x, min(q.x, q.y))), m = max(e.z - abs(d - d2), 0) / e.z;
+    return min(d, d2) - m * m * e.z * .25;
+}
+
 float hash(float2 p) {
     float3 q = frac(p.xyx * .1031);
     q += dot(q, q.yzx + 33.33);
@@ -34,11 +45,11 @@ float3 look(float2 p) {
 
 float4 ps(float4 sp : SV_Position) : SV_Target {
     float2 h = r.zw * .5, p = sp.xy - r.xy - h;
-    float k = min(m.x, min(h.x, h.y)), d = sd(p, h, k), u = z.y;
+    float k = min(m.x, min(h.x, h.y)), d = shape(p, h, k), u = z.y;
 
     float sh = 0;
     if (s.z > 0) {
-        float x = saturate(1 - max(sd(p - float2(0, s.w * .22), h, k), 0) / (s.w * .78));
+        float x = saturate(1 - max(shape(p - float2(0, s.w * .22), h, k), 0) / (s.w * .78));
         sh = s.z * x * x * x;
     }
     float cov = saturate(.5 - d);
@@ -46,16 +57,16 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
 
     float n = hash(sp.xy) - .5, a = 1;
     float3 o1;
-    float2 e = float2(.5, 0);
-    float2 nr = float2(sd(p + e.xy, h, k) - sd(p - e.xy, h, k), sd(p + e.yx, h, k) - sd(p - e.yx, h, k));
+    float2 v = float2(.5, 0);
+    float2 nr = float2(shape(p + v.xy, h, k) - shape(p - v.xy, h, k), shape(p + v.yx, h, k) - shape(p - v.yx, h, k));
     nr = nr / max(length(nr), 1e-4);
-    float t = saturate(1 + d / max(g.y, 1));
+    float w = saturate(1 + d / max(g.y, 1));
     bool lens = m.y > 1.5;
 
     if (m.w > .5) {
         if (lens) {
             // a round rim: the closer to the edge, the further inwards the picture comes from
-            float bend = 1 - sqrt(saturate(1 - t * t));
+            float bend = 1 - sqrt(saturate(1 - w * w));
             float2 j = float2(n, hash(sp.yx + 17.3) - .5) * l.z * 26 * u;
             float2 off = -nr * bend * g.x * 2.2 + j;
             o1 = float3(look(sp.xy + off * (1 - g.z * .5)).r, look(sp.xy + off).g, look(sp.xy + off * (1 + g.z * .5)).b);
@@ -75,12 +86,12 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
         o1 = lerp(o1, 1, l.z * .08);
         float f = dot(nr, l.xy);
         float rim = smoothstep(-2.4 * u, -.7 * u, d);
-        hl = rim * g.w * (.12 + .8 * pow(abs(f), 3)) + pow(t, 4) * g.w * (.03 + .16 * saturate(f));
+        hl = rim * g.w * (.12 + .8 * pow(abs(f), 3)) + pow(w, 4) * g.w * (.03 + .16 * saturate(f));
         if (o.w > .5) {
             // something small: just a soft shine at two corners across from each other, fading along the edges
             float2 q = p / h;
             hl = smoothstep(-1.9 * u, -.5 * u, d) * g.w * (.07 + .42 * pow(abs(q.x + q.y) * .5, 3));
-        } else o1 *= 1 - pow(t, 3) * .14 * saturate(-f);
+        } else o1 *= 1 - pow(w, 3) * .14 * saturate(-f);
     } else {
         if (m.y > .5) o1 += n * .03;
     }

@@ -1,6 +1,6 @@
 // typing while the mouse is over a dock searches in it. The dock never takes the focus from the app in front, so the keys
-// are caught on their way there; only while the mouse is inside
-use crate::{post_to, WM_TYPE};
+// are caught on their way there; only while the mouse is inside. Shortcuts that Windows keeps to itself are caught here too
+use crate::{post_to, WM_COMBO, WM_TYPE};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -19,6 +19,37 @@ static THREAD: AtomicU32 = AtomicU32::new(0);
 static BORN: AtomicBool = AtomicBool::new(false);
 // the menu that's open; any click beside it closes it, whether or not Windows moves the focus
 static MENU: AtomicIsize = AtomicIsize::new(0);
+
+// the shortcut to look for, held keys << 16 | key, as RegisterHotKey has them; the Windows key on its own is 0x5b
+static WANT: AtomicU32 = AtomicU32::new(0);
+static HELD: AtomicBool = AtomicBool::new(false);
+// the Windows key is down and nothing else was pressed since
+static ALONE: AtomicBool = AtomicBool::new(false);
+// the window that asks for a new shortcut gets every key, and what's held meanwhile
+static REC: AtomicIsize = AtomicIsize::new(0);
+static MODS: AtomicU32 = AtomicU32::new(0);
+// keys nobody else saw go down, so nobody sees them come up either
+static EATEN: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+// on keys that come from here
+const MARK: usize = 0x44444b;
+
+// true when it's another one than before
+pub fn want(v: u32) -> bool {
+    let new = !crate::quiet() && WANT.swap(v, Relaxed) != v;
+    if new {
+        nudge();
+    }
+    new
+}
+pub fn record(h: Option<HWND>) {
+    let h = h.map_or(0, |h| h.0 as isize);
+    if !crate::quiet() && REC.load(Relaxed) != h {
+        MODS.store(0, Relaxed);
+        ALONE.store(false, Relaxed);
+        REC.store(h, Relaxed);
+        nudge();
+    }
+}
 
 pub fn menu(h: Option<HWND>) {
     if !crate::quiet() {
@@ -64,8 +95,15 @@ fn nudge() {
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let (mut hook, mut clicks): (Option<HHOOK>, Option<HHOOK>) = (None, None);
+        // Windows silently drops a hook that was slow once, so one that's there for good is renewed now and then
+        SetTimer(None, 0, 600_000, None);
         loop {
-            let on = DOCK.load(Relaxed) != 0;
+            if m.message == WM_TIMER {
+                if let Some(h) = hook.take() {
+                    let _ = UnhookWindowsHookEx(h);
+                }
+            }
+            let on = DOCK.load(Relaxed) != 0 || WANT.load(Relaxed) != 0 || REC.load(Relaxed) != 0;
             if on && hook.is_none() {
                 hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), None, 0).ok();
             } else if let Some(h) = hook.take_if(|_| !on) {
@@ -96,12 +134,108 @@ unsafe extern "system" fn click(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 unsafe extern "system" fn key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+    if code < 0 || k.dwExtraInfo == MARK {
+        return CallNextHookEx(None, code, w, l);
+    }
+    let vk = k.vkCode;
+    let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+    let (row, bit) = (&EATEN[(vk >> 6 & 3) as usize], 1u64 << (vk & 63));
+    let was = !down && row.fetch_and(!bit, Relaxed) & bit != 0;
+    let rec = REC.load(Relaxed);
+    if rec != 0 && (down || was) && GetForegroundWindow().0 as isize == rec {
+        note(HWND(rec as _), vk, down);
+        if down {
+            row.fetch_or(bit, Relaxed);
+        }
+        return LRESULT(1);
+    }
+    if was {
+        HELD.store(false, Relaxed);
+        return LRESULT(1);
+    }
+    if rec == 0 && wanted(vk, down) {
+        row.fetch_or(bit, Relaxed);
+        return LRESULT(1);
+    }
     let d = DOCK.load(Relaxed);
-    let down = w.0 as u32 == WM_KEYDOWN;
-    if code >= 0 && down && d != 0 && !EDIT.load(Relaxed) && take(HWND(d as _), &*(l.0 as *const KBDLLHOOKSTRUCT)) {
+    if w.0 as u32 == WM_KEYDOWN && d != 0 && !EDIT.load(Relaxed) && take(HWND(d as _), k) {
         return LRESULT(1);
     }
     CallNextHookEx(None, code, w, l)
+}
+
+fn is_win(vk: u32) -> bool {
+    matches!(vk, 0x5b | 0x5c)
+}
+
+// a key that does nothing, so letting go of the Windows key doesn't open Start
+unsafe fn blank() {
+    let k = |f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xe8), dwFlags: f, dwExtraInfo: MARK, ..Default::default() } } };
+    SendInput(&[k(KEYBD_EVENT_FLAGS(0)), k(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
+}
+
+// a key for the window that asks for a shortcut
+unsafe fn note(h: HWND, vk: u32, down: bool) {
+    let m = match vk {
+        0x12 | 0xa4 | 0xa5 => MOD_ALT.0,
+        0x11 | 0xa2 | 0xa3 => MOD_CONTROL.0,
+        0x10 | 0xa0 | 0xa1 => MOD_SHIFT.0,
+        0x5b | 0x5c => MOD_WIN.0,
+        _ => 0,
+    };
+    if m == 0 {
+        if down {
+            ALONE.store(false, Relaxed);
+            post_to(h, WM_COMBO, (MODS.load(Relaxed) << 16 | vk) as usize);
+        }
+    } else if down {
+        let all = MODS.fetch_or(m, Relaxed) | m;
+        ALONE.store(all == MOD_WIN.0, Relaxed);
+    } else {
+        MODS.fetch_and(!m, Relaxed);
+        if is_win(vk) && ALONE.swap(false, Relaxed) {
+            post_to(h, WM_COMBO, 0x5b);
+        }
+    }
+}
+
+// is it the shortcut; true when nobody else should get this key
+unsafe fn wanted(vk: u32, down: bool) -> bool {
+    let w = WANT.load(Relaxed);
+    if w == 0 {
+        return false;
+    }
+    let on = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
+    let mods = [(MOD_ALT, on(VK_MENU)), (MOD_CONTROL, on(VK_CONTROL)), (MOD_SHIFT, on(VK_SHIFT)), (MOD_WIN, on(VK_LWIN) || on(VK_RWIN))];
+    let mods: u32 = mods.iter().filter(|m| m.1).map(|m| m.0 .0).sum();
+    if w == 0x5b {
+        if !is_win(vk) {
+            if down {
+                ALONE.store(false, Relaxed);
+            }
+        } else if !down {
+            HELD.store(false, Relaxed);
+            if ALONE.swap(false, Relaxed) {
+                crate::post(WM_HOTKEY, 1, 0);
+            }
+        } else if !HELD.swap(true, Relaxed) && mods & !MOD_WIN.0 == 0 {
+            // it still works together with other keys, like for Win + E
+            ALONE.store(true, Relaxed);
+            blank();
+        }
+        return false;
+    }
+    if vk != w & 0xffff || !down || mods != w >> 16 {
+        return false;
+    }
+    if !HELD.swap(true, Relaxed) {
+        crate::post(WM_HOTKEY, 1, 0);
+        if mods & (MOD_WIN.0 | MOD_ALT.0) != 0 {
+            blank();
+        }
+    }
+    true
 }
 
 unsafe fn take(d: HWND, k: &KBDLLHOOKSTRUCT) -> bool {

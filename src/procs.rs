@@ -11,6 +11,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::Performance::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible, WindowFromPoint};
 
 #[derive(Clone, Debug, Default)]
 pub struct Proc {
@@ -140,7 +141,21 @@ fn times() -> (i64, i64) {
 }
 
 // runs until the flag goes down
-pub fn watch(tx: Sender<Msg>, on: Arc<AtomicBool>) {
+// can any of it be seen; when it's covered nobody needs the numbers
+fn seen(h: isize) -> bool {
+    if crate::quiet() {
+        return true;
+    }
+    let h = HWND(h as _);
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(h, &mut r);
+        let (xs, ys) = ([r.left + 24, (r.left + r.right) / 2, r.right - 24], [r.top + 24, (r.top + r.bottom) / 2, r.bottom - 24]);
+        IsWindowVisible(h).as_bool() && xs.iter().any(|x| ys.iter().any(|y| WindowFromPoint(POINT { x: *x, y: *y }) == h))
+    }
+}
+
+pub fn watch(tx: Sender<Msg>, on: Arc<AtomicBool>, h: isize) {
     std::thread::spawn(move || {
         desk::com();
         let gpu = Gpu::new();
@@ -224,6 +239,9 @@ pub fn watch(tx: Sender<Msg>, on: Arc<AtomicBool>) {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(50));
+            }
+            while on.load(Relaxed) && !seen(h) {
+                std::thread::sleep(Duration::from_millis(300));
             }
         }
     });

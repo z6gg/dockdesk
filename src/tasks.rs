@@ -70,7 +70,7 @@ impl Tasks {
     pub fn new(cx: &Cx, tx: Sender<Msg>) -> Result<Self> {
         let on = Arc::new(AtomicBool::new(true));
         let win = Win::new(cx, crate::TASKS, "Task Manager", 740.0, 580.0)?;
-        procs::watch(tx, on.clone());
+        procs::watch(tx, on.clone(), win.surf.h.0 as isize);
         Ok(Self { win, on, snap: Snap::default(), got: false, groups: vec![], open: HashSet::new(), sel: None, sort: 1, down: true, find: String::new(), scroll: 0.0 })
     }
 
@@ -321,7 +321,7 @@ impl Tasks {
             g.text(&t, r(18.0, f.y, 200.0, f.h), 12.5, 400, p.sub, Al::L);
             let l = sel.as_ref().and_then(|k| lines.iter().find(|l| l.key == *k));
             let can = l.is_some_and(|l| !procs::core(&l.exe));
-            if u.button(&g, p, id("end"), r(f.right() - 114.0, f.y + 8.0, 100.0, 32.0), "End task", can) {
+            if u.button(&g, p, id("end"), r(f.right() - 114.0, f.y + 8.0, 100.0, 32.0), "End Task", can) {
                 out.push(Cmd::Kill(l.unwrap().pids.clone()));
             }
         });
@@ -330,16 +330,16 @@ impl Tasks {
             let e = Entry::new;
             let mut m = vec![];
             if !procs::core(&l.exe) {
-                m.push(e("End task", "\u{E711}", Cmd::Kill(l.pids.clone())).red());
+                m.push(e("End Task", "\u{E711}", Cmd::Kill(l.pids.clone())).red());
                 let t = self.tree(&l.pids);
                 if t.len() > l.pids.len() {
-                    m.push(e("End it and what it started", "\u{E74D}", Cmd::Kill(t)).red());
+                    m.push(e("End It And What It Started", "\u{E74D}", Cmd::Kill(t)).red());
                 }
             }
             if !l.path.is_empty() {
                 m.push(Entry::line());
-                m.push(e("Open file location", "\u{E838}", Cmd::Reveal(l.path.clone())));
-                m.push(e("Copy path", "\u{E8C8}", Cmd::Copy(l.path.clone())));
+                m.push(e("Open File Location", "\u{E838}", Cmd::Reveal(l.path.clone())));
+                m.push(e("Copy Path", "\u{E8C8}", Cmd::Copy(l.path.clone())));
                 m.push(e("Properties", "\u{E946}", Cmd::Props(l.path.clone())));
             }
             m.push(Entry::line());

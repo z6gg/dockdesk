@@ -19,7 +19,7 @@ pub struct Pick {
 
 impl Pick {
     pub fn new(cx: &Cx) -> Result<Self> {
-        let mut win = Win::new(cx, crate::PICK, "Add items", 420.0, 560.0)?;
+        let mut win = Win::new(cx, crate::PICK, "Add Items", 420.0, 560.0)?;
         // ready to type
         win.ui.focus = id("find");
         win.ui.edit = Some(Edit::new("", 13.5, 400, false));
@@ -107,7 +107,7 @@ impl Pick {
                 let ink = alpha(p.text, seen * if can { 1.0 } else { 0.55 });
                 let w = b.w - 54.0 - 44.0;
                 let sub = if !can {
-                    "Only in this dock".to_string()
+                    "Only In This Dock".to_string()
                 } else if there.is_empty() {
                     String::new()
                 } else {
