@@ -4,16 +4,19 @@ use crate::desk;
 use crate::dock::INTROS;
 use crate::gfx::*;
 use crate::ui::*;
+use crate::update::{self, St};
 use crate::win::Win;
 use crate::{Cmd, Cx};
 use windows::core::Result;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-const PAGES: [(&str, &str); 4] = [("Dock", "\u{E8A9}"), ("Size And Place", "\u{E9A6}"), ("Appearance", "\u{E790}"), ("System", "\u{E770}")];
+const PAGES: [(&str, &str); 5] = [("Dock", "\u{E8A9}"), ("Size And Place", "\u{E9A6}"), ("Appearance", "\u{E790}"), ("System", "\u{E770}"), ("About", "\u{E946}")];
+const ABOUT: usize = 4;
 
 // the tabs of each page
-const TABS: [&[&str]; 4] =
-    [&["General", "Name", "Tabs", "Icons"], &["Icons", "Size", "Scrolling", "Place"], &["Background", "Glass", "Edges", "Colors", "Animation", "Profiles"], &[]];
+const TABS: [&[&str]; 5] =
+    [&["General", "Name", "Tabs", "Icons"], &["Icons", "Size", "Scrolling", "Place"], &["Background", "Glass", "Edges", "Colors", "Animation", "Profiles"], &[], &[]];
 
 pub struct Settings {
     pub win: Win,
@@ -31,6 +34,7 @@ pub struct Settings {
     hint: &'static str,
     find: String,
     name: String,
+    logo: Option<ID2D1Bitmap1>,
 }
 
 // one column of rows: a label on the left, whatever it controls on the right
@@ -270,8 +274,10 @@ fn key_name(vk: u32) -> String {
 
 impl Settings {
     pub fn new(cx: &Cx) -> Result<Self> {
+        let win = Win::new(cx, crate::SETS, "DockDesk", 780.0, 600.0)?;
         Ok(Self {
-            win: Win::new(cx, crate::SETS, "Settings", 780.0, 600.0)?,
+            logo: desk::logo(&cx.g, (56.0 * win.s).round() as i32),
+            win,
             dock: cx.cfg.at,
             page: 0,
             tab: "",
@@ -303,6 +309,7 @@ impl Settings {
         let (mut page, mut turn, mut scroll, mut tall, mut wheel, mut hint) = (self.page, self.turn, self.scroll, self.tall, self.wheel, self.hint);
         let (mut find, mut name, mut dock) = (std::mem::take(&mut self.find), std::mem::take(&mut self.name), self.dock);
         let me = self.win.surf.h;
+        let (up, logo) = (cx.up.clone(), self.logo.clone());
         let mut out = vec![];
         let mut ch = false;
         let mv = self.win.frame(&g, &look, dt, |u, p, a| {
@@ -350,6 +357,22 @@ impl Settings {
                 let ink = if look.acc_on { [0, 1, 2, 3].map(|j| mix(p.text[j], p.acc[j], on)) } else { p.text };
                 g.glyph(ic, r(b.x + 2.0, b.y, 36.0, b.h), 15.0, alpha(ink, 0.65 + 0.35 * on));
                 g.text(n, r(b.x + 40.0, b.y, (b.w - 44.0).max(0.0), b.h), 13.5, 500, alpha(p.text, (0.72 + 0.28 * on) * (1.0 - slim)), Al::L);
+            }
+
+            if let Some(n) = &up.new {
+                let b = r(10.0, y0 + ABOUT as f32 * 40.0, sw - 16.0, 36.0);
+                g.fill(r(b.x + mix(b.w - 20.0, 26.0, slim), b.y + mix(14.5, 6.0, slim), 7.0, 7.0), 3.5, p.acc);
+                let b = r(10.0, a.bottom() - 48.0, sw - 16.0, 34.0);
+                let t = format!("Update To {}", n.ver);
+                if u.main_button(&g, p, id("nav up"), b, if slim < 0.5 { &t } else { "" }) {
+                    (page, turn, tab, swap, scroll, wheel) = (ABOUT, 0.0, "", 1.0, 0.0, 0);
+                    find.clear();
+                    (u.focus, u.edit) = (0, None);
+                    u.jump(id("scroll"), 0.0);
+                }
+                if slim >= 0.5 {
+                    g.glyph("\u{E896}", b, 14.0, p.on_acc);
+                }
             }
 
             let v = r(sw + 12.0, a.y, a.w - sw - 12.0, a.h);
@@ -600,7 +623,7 @@ impl Settings {
                             k.ch = true;
                         }
                     }
-                    _ => {
+                    3 => {
                         if k.toggle("Start With Windows", "", &mut c.auto) {
                             desk::autostart(c.auto);
                         }
@@ -662,6 +685,45 @@ impl Settings {
                         c.own_tasks = !sys;
                         if k.button("Task Manager", "", "Open") {
                             out.push(Cmd::Tasks);
+                        }
+                    }
+                    _ => {
+                        if seek.is_empty() {
+                            if let Some(b) = &logo {
+                                g.bmp(b, r(k.x, k.y + 2.0, 56.0, 56.0), 1.0);
+                            }
+                            g.text("DockDesk", r(k.x + 72.0, k.y + 8.0, k.w - 72.0, 24.0), 17.0, 600, p.text, Al::L);
+                            g.text(&format!("Version {}", update::ver()), r(k.x + 72.0, k.y + 32.0, k.w - 72.0, 20.0), 13.0, 400, p.sub, Al::L);
+                            k.y += 74.0;
+                        }
+                        let (say, act, cmd) = match (&up.st, &up.new) {
+                            (St::Loading(k), _) => (format!("Downloading, {:.0}%", k * 100.0), "", Cmd::Nothing),
+                            (St::Checking, _) => ("Looking for a newer version".into(), "", Cmd::Nothing),
+                            (St::Failed(e), Some(_)) => (e.to_string(), "Try Again", Cmd::Update),
+                            (St::Failed(e), None) => (e.to_string(), "Try Again", Cmd::Check),
+                            (_, Some(n)) => (format!("Version {} is available", n.ver), "Update", Cmd::Update),
+                            (St::Latest, _) => ("This is the newest version".into(), "Check For Updates", Cmd::Check),
+                            _ => ("See if there's a newer version".into(), "Check For Updates", Cmd::Check),
+                        };
+                        if let Some(b) = k.row("Updates", &say) {
+                            if act == "Update" {
+                                let w = g.width(act, 13.0, 600).ceil() + 34.0;
+                                if k.u.main_button(&g, p, id("up go"), r(b.right() - w, b.y + 13.0, w, 30.0), act) {
+                                    out.push(cmd);
+                                }
+                            } else if !act.is_empty() && k.push("Updates", b, b.right(), act).0 {
+                                out.push(cmd);
+                            }
+                        }
+                        k.toggle("Check For Updates Automatically", "Once a day. Nothing is installed without asking", &mut c.updates);
+                        for (t, sub, to) in [
+                            ("What's New", "The changes in every version", "/releases"),
+                            ("Source Code", "Free and open, under the GNU GPL v3", ""),
+                            ("Report A Problem", "Or ask for something that's missing", "/issues"),
+                        ] {
+                            if k.button(t, sub, "Open") {
+                                out.push(Cmd::Web(format!("{}{to}", update::HOME)));
+                            }
                         }
                     }
                 }

@@ -44,14 +44,16 @@ pub fn accent() -> u32 {
     (c & 255) << 16 | (c & 0xff00) | (c >> 16 & 255)
 }
 
+// what starts with Windows is another copy, or this one where it was before
+pub fn strayed() -> bool {
+    reg_str(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", "DockDesk").is_some_and(|t| t != format!("\"{}\"", exe().display()))
+}
 pub fn autostart(on: bool) {
     if crate::quiet() {
         return;
     }
     let run = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     unsafe {
-        // from when it was called Nook
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, run, w!("Nook"));
         if on {
             let v = HSTRING::from(format!("\"{}\"", exe().display()));
             let _ = RegSetKeyValueW(HKEY_CURRENT_USER, run, w!("DockDesk"), REG_SZ.0, Some(v.as_ptr() as _), (v.len() as u32 + 1) * 2);
@@ -183,6 +185,22 @@ fn decode(p: &str, maxw: u32, maxh: u32) -> Result<Pic> {
         let mut px = vec![0u8; (nw * nh * 4) as usize];
         c.CopyPixels(std::ptr::null(), nw * 4, &mut px)?;
         Ok(Pic { w: nw, h: nh, px })
+    }
+}
+
+// the app's own icon, that many pixels wide
+pub fn logo(g: &Gfx, n: i32) -> Option<ID2D1Bitmap1> {
+    unsafe {
+        let me = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok()?;
+        let i = HICON(LoadImageW(Some(me.into()), PCWSTR(1 as _), IMAGE_ICON, n, n, LR_DEFAULTCOLOR).ok()?.0);
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let b = f.CreateBitmapFromHICON(i);
+        let _ = DestroyIcon(i);
+        let c = f.CreateFormatConverter().ok()?;
+        c.Initialize(&b.ok()?, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        let mut px = vec![0u8; (n * n * 4) as usize];
+        c.CopyPixels(std::ptr::null(), n as u32 * 4, &mut px).ok()?;
+        g.bmp_from(n as u32, n as u32, &px)
     }
 }
 
@@ -379,6 +397,10 @@ pub enum Msg {
     // the picture can't be read yet
     Later,
     Procs(crate::procs::Snap),
+    // was it asked for, and what came of it
+    Up(bool, crate::update::Res<Option<crate::update::New>>),
+    Load(f32),
+    Swapped(crate::update::Res<()>),
 }
 
 pub fn com() {

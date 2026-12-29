@@ -1,8 +1,11 @@
 [package]
 name = "dockdesk"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
-description = "A dock for everything on the desktop"
+description = "A dock for everything on the Windows desktop"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/z6gg/dockdesk"
+publish = false
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -32,7 +35,9 @@ features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
     "Win32_System_Com",

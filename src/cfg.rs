@@ -267,6 +267,9 @@ pub struct Cfg {
     pub key_mod: u32,
     pub key_vk: u32,
     pub auto: bool,
+    // looks for updates by itself, and the version it has told about
+    pub updates: bool,
+    pub told: String,
     pub intro: bool,
     // which animation it comes in with
     pub kind: usize,
@@ -317,6 +320,8 @@ impl Default for Cfg {
             key_mod: 0,
             key_vk: 0,
             auto: true,
+            updates: true,
+            told: String::new(),
             intro: true,
             kind: 0,
             delay: 3.0,
@@ -333,14 +338,9 @@ impl Default for Cfg {
 }
 
 pub fn dir() -> PathBuf {
-    let up = PathBuf::from(std::env::var("APPDATA").unwrap_or_default());
-    let d = std::env::var("DOCKDESK_DIR").map_or_else(|_| up.join("DockDesk"), PathBuf::from);
+    let d = std::env::var("DOCKDESK_DIR").map_or_else(|_| PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("DockDesk"), PathBuf::from);
     if !d.exists() {
         let _ = std::fs::create_dir_all(&d);
-        // it was called Nook before
-        if !crate::quiet() {
-            let _ = std::fs::copy(up.join("Nook").join("config.json"), d.join("config.json"));
-        }
     }
     d
 }

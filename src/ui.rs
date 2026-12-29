@@ -490,6 +490,18 @@ impl Ui {
         c
     }
 
+    // the one that's meant to be pressed
+    pub fn main_button(&mut self, g: &Gfx, p: &Pal, key: u64, a: R, t: &str) -> bool {
+        let c = self.click(key, a);
+        let h = self.ease(key, self.over(a) as u8 as f32, 26.0);
+        let q = self.ease(key ^ 1, (self.act == key) as u8 as f32, 34.0);
+        let b = a.grow(-q);
+        g.fill(b, 8.0, p.acc);
+        g.fill(b, 8.0, alpha(p.on_acc, h * 0.12));
+        g.text(t, b, 13.0, 600, p.on_acc, Al::M);
+        c
+    }
+
     // true whenever the text changed
     pub fn field(&mut self, g: &Gfx, p: &Pal, key: u64, a: R, v: &mut String, hint: &str) -> bool {
         let o = self.over(a);

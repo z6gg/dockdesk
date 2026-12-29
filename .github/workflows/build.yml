@@ -1,21 +1,58 @@
 name: build
+
 on:
   push:
     branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+
 jobs:
   windows:
     runs-on: windows-latest
-    env:
-      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
+      - run: cargo build --release --locked
+      - name: setup
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out -Force | Out-Null
+          Copy-Item target/release/dockdesk.exe out/DockDesk.exe
+          $ver = ((Get-Content Cargo.toml) -match '^version')[0].Split('"')[1]
+          "ver=$ver" >> $env:GITHUB_ENV
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp "/DVer=$ver" installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+      # goes in, starts, goes out again without leaving anything
+      - name: try the setup
+        shell: pwsh
+        run: ./.github/try.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: dockdesk
+          name: DockDesk
           path: |
-            target/release/dockdesk.exe
-            Cargo.lock
+            out/DockDesk.exe
+            out/DockDesk-Setup.exe
+      - name: release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ("v$env:ver" -ne $env:GITHUB_REF_NAME) { throw "Cargo.toml says $env:ver" }
+          # its part of the changelog
+          $on = $false
+          $text = Get-Content CHANGELOG.md | ForEach-Object { if ($_ -match '^## ') { $on = $_ -match "^## $([regex]::Escape($env:ver))\b" } elseif ($on) { $_ } }
+          $text += '', '---', '**DockDesk-Setup.exe** installs it, **DockDesk.exe** runs from anywhere without installing. Both update themselves.'
+          $text | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME out/DockDesk-Setup.exe out/DockDesk.exe --title "DockDesk $env:ver" --notes-file notes.md

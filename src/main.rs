@@ -9,11 +9,13 @@ mod fall;
 mod gfx;
 mod keys;
 mod menu;
+mod news;
 mod pick;
 mod procs;
 mod settings;
 mod tasks;
 mod ui;
+mod update;
 mod win;
 
 use cfg::Cfg;
@@ -21,6 +23,7 @@ use desk::{Ent, Job, Msg};
 use dock::{Dock, What};
 use gfx::{Back, Gfx};
 use menu::{Entry, Menu};
+use news::News;
 use pick::Pick;
 use settings::Settings;
 use std::cell::{Cell, RefCell};
@@ -30,6 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use tasks::Tasks;
+use update::{St, Up};
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -53,6 +57,7 @@ pub const TASKS: isize = 5;
 // the picture of the desktop that covers its icons while they go
 const VEIL: isize = 6;
 pub const PICK: isize = 7;
+pub const NEWS: isize = 8;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_WAKE: u32 = WM_APP + 2;
@@ -71,6 +76,10 @@ const T_SAVE: usize = 4;
 const T_LIST: usize = 5;
 const T_MODAL: usize = 6;
 const T_WATCH: usize = 7;
+const T_CHECK: usize = 8;
+const T_NEWS: usize = 9;
+
+const HOUR: u32 = 3_600_000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Flag {
@@ -114,6 +123,12 @@ pub enum Cmd {
     Back(String, isize, i32, i32),
     Pick,
     PickDone,
+    // look for a newer version, get it, tell about it
+    Check,
+    Update,
+    News,
+    NewsDone,
+    Web(String),
     // into a dock or out of it
     Put(String, usize, bool),
     Unfold(String),
@@ -143,6 +158,7 @@ pub struct Cx {
     pub pics: HashMap<String, (ID2D1Bitmap1, u32)>,
     asked: HashSet<(String, u32)>,
     jobs: Sender<Job>,
+    pub up: Up,
     pub out: Vec<Cmd>,
     pub menu: Option<Vec<Entry>>,
     pub dirty: bool,
@@ -182,9 +198,10 @@ struct App {
     sets: Option<Settings>,
     tasks: Option<Tasks>,
     pick: Option<Pick>,
+    news: Option<News>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    live: [bool; 5],
+    live: [bool; 6],
     last: Option<Instant>,
     begun: bool,
     listed: bool,
@@ -347,7 +364,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         SetWindowLongPtrW(h, GWLP_USERDATA, (*(l.0 as *const CREATESTRUCTW)).lpCreateParams as isize);
     }
     let k = GetWindowLongPtrW(h, GWLP_USERDATA);
-    let framed = k == SETS || k == TASKS || k == PICK;
+    let framed = k == SETS || k == TASKS || k == PICK || k == NEWS;
     let push = || Q.with(|q| q.borrow_mut().push_back(Ev { k, h: h.0 as isize, m, w: w.0, l: l.0 }));
     match m {
         WM_SETCURSOR if k != MAIN && (l.0 & 0xffff) as u32 == HTCLIENT => {
@@ -399,7 +416,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let s = GetDpiForWindow(h) as f32 / 96.0;
             let (x, y) = ((l.0 & 0xffff) as i16 as i32 - r.left, (l.0 >> 16 & 0xffff) as i16 as i32 - r.top);
             let (w, ht, e) = (r.right - r.left, r.bottom - r.top, (6.0 * s) as i32);
-            if !IsZoomed(h).as_bool() {
+            if !IsZoomed(h).as_bool() && k != NEWS {
                 let (a, b, c, d) = (x < e, y < e, x >= w - e, y >= ht - e);
                 let t = match (a, b, c, d) {
                     (true, true, ..) => HTTOPLEFT,
@@ -416,11 +433,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return LRESULT(t as isize);
                 }
             }
-            let bar = y < (win::BAR * s) as i32 && x < w - (if k == TASKS { win::ONE } else { win::BTNS } * s) as i32;
+            let bar = y < (win::BAR * s) as i32 && x < w - (if k == TASKS || k == NEWS { win::ONE } else { win::BTNS } * s) as i32;
             return LRESULT(if bar { HTCAPTION } else { HTCLIENT } as isize);
         }
         WM_NCACTIVATE if framed => return DefWindowProcW(h, m, w, LPARAM(-1)),
-        WM_GETMINMAXINFO if framed => {
+        WM_GETMINMAXINFO if framed && k != NEWS => {
             let s = GetDpiForWindow(h) as f32 / 96.0;
             (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (440.0 * s) as i32, y: (340.0 * s) as i32 };
             return LRESULT(0);
@@ -538,6 +555,21 @@ impl App {
                 unsafe { SendMessageW(h, WM_SETICON, Some(WPARAM(i)), Some(LPARAM(k.0 as isize))) };
             }
         }
+    }
+
+    fn check(&mut self, asked: bool) {
+        if matches!(self.cx.up.st, St::Checking | St::Loading(_)) {
+            return;
+        }
+        if asked {
+            self.cx.up.st = St::Checking;
+        }
+        let tx = self.tx.clone();
+        desk::go(move || {
+            update::tidy();
+            let _ = tx.send(Msg::Up(asked, update::check()));
+            wake();
+        });
     }
 
     fn hotkey(&self) {
@@ -949,6 +981,14 @@ impl App {
                     }
                 }
             }
+            NEWS => {
+                if e.m == WM_CLOSE {
+                    cx.out.push(Cmd::NewsDone);
+                } else if let Some(n) = &mut self.news {
+                    n.win.event(&cx.g, e.m, e.w, e.l);
+                    self.live[5] = true;
+                }
+            }
             PICK => {
                 if e.m == WM_CLOSE {
                     cx.out.push(Cmd::PickDone);
@@ -990,14 +1030,19 @@ impl App {
                 WM_RBUTTONUP => {
                     let n = Entry::new;
                     let hide = if self.hidden { n("Show The Dock", "\u{E7B3}", Cmd::Hide) } else { n("Hide The Dock", "\u{ED1A}", Cmd::Hide) };
-                    self.popup(vec![
+                    let mut l = vec![
                         n("Settings", "\u{E713}", Cmd::Settings),
                         n("Task Manager", "\u{E9D9}", Cmd::Tasks),
                         n("Add Dock", "\u{E8A9}", Cmd::NewDock),
                         hide,
                         Entry::line(),
                         n("Quit", "\u{E711}", Cmd::Quit),
-                    ]);
+                    ];
+                    if let Some(u) = &self.cx.up.new {
+                        l.insert(0, n(&format!("Update To {}", u.ver), "\u{E896}", Cmd::News));
+                        l.insert(1, Entry::line());
+                    }
+                    self.popup(l);
                 }
                 _ => {}
             },
@@ -1045,8 +1090,19 @@ impl App {
                                 desk::icons(self.cx.cfg.desk, false);
                             }
                         }
-                        self.live = [true; 5];
+                        self.live = [true; 6];
                     }
+                    T_CHECK => {
+                        self.after(T_CHECK, 24 * HOUR);
+                        if self.cx.cfg.updates {
+                            self.check(false);
+                        }
+                    }
+                    // not over a game or a film
+                    T_NEWS if !quiet() && unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s != QUNS_ACCEPTS_NOTIFICATIONS && s != QUNS_QUIET_TIME) => {
+                        self.after(T_NEWS, HOUR / 6)
+                    }
+                    T_NEWS => self.cx.out.push(Cmd::News),
                     T_WATCH => {
                         let mut any = false;
                         for i in 0..self.docks.len() {
@@ -1109,9 +1165,36 @@ impl App {
                     }
                     Err(e) => log(&format!("wallpaper: {e}")),
                 }
-                self.live = [true; 5];
+                self.live = [true; 6];
             }
             Msg::Later => self.after(T_WALL, 120),
+            Msg::Up(asked, l) => {
+                let up = &mut self.cx.up;
+                match l {
+                    Ok(n) => {
+                        up.st = if n.is_some() { St::Idle } else { St::Latest };
+                        if !asked && n.as_ref().is_some_and(|n| n.ver != self.cx.cfg.told) {
+                            self.after(T_NEWS, 10);
+                        }
+                        self.cx.up.new = n;
+                    }
+                    Err(e) if asked => up.st = St::Failed(e),
+                    _ => self.after(T_CHECK, HOUR),
+                }
+                self.live[2] = true;
+            }
+            Msg::Load(k) => {
+                self.cx.up.st = St::Loading(k);
+                (self.live[2], self.live[5]) = (true, true);
+            }
+            Msg::Swapped(Ok(())) => {
+                self.cx.cfg.save();
+                again("updated");
+            }
+            Msg::Swapped(Err(e)) => {
+                self.cx.up.st = St::Failed(e);
+                (self.live[2], self.live[5]) = (true, true);
+            }
             Msg::Procs(s) => {
                 if let Some(t) = &mut self.tasks {
                     t.take(s);
@@ -1263,6 +1346,52 @@ impl App {
                 self.dress();
                 self.pick.as_mut().unwrap().win.show(true);
             }
+            Cmd::Check => {
+                self.check(true);
+                self.live[2] = true;
+            }
+            Cmd::Update => {
+                let Some(n) = cx.up.new.clone().filter(|_| !matches!(cx.up.st, St::Loading(_))) else { return };
+                cx.up.st = St::Loading(0.0);
+                (self.live[2], self.live[5]) = (true, true);
+                let tx = self.tx.clone();
+                desk::go(move || {
+                    let at = Cell::new(0.0);
+                    let r = update::swap(&n, |k| {
+                        if k - at.get() > 0.01 {
+                            at.set(k);
+                            let _ = tx.send(Msg::Load(k.min(1.0)));
+                            wake();
+                        }
+                    });
+                    let _ = tx.send(Msg::Swapped(r));
+                    wake();
+                });
+            }
+            Cmd::News => {
+                let Some(n) = &cx.up.new else { return };
+                cx.cfg.told = n.ver.clone();
+                cx.dirty = true;
+                if self.news.is_none() {
+                    match News::new(cx) {
+                        Ok(n) => self.news = Some(n),
+                        Err(e) => return log(&format!("news: {e}")),
+                    }
+                }
+                self.live[5] = true;
+                let n = self.news.as_mut().unwrap();
+                n.frame(cx, 0.016);
+                n.win.show(false);
+            }
+            Cmd::NewsDone => {
+                if let Some(n) = &mut self.news {
+                    n.win.hide();
+                    self.live[5] = true;
+                }
+            }
+            Cmd::Web(u) => desk::go(move || {
+                desk::run("open", &u, "");
+            }),
             Cmd::PickDone => {
                 if let Some(p) = self.pick.take() {
                     unsafe {
@@ -1422,6 +1551,17 @@ impl App {
                 self.live[4] |= p.frame(cx, dt);
             }
         }
+        if was[5] {
+            if let Some(n) = &mut self.news {
+                self.live[5] |= n.frame(cx, dt);
+                if n.win.gone() {
+                    unsafe {
+                        let _ = DestroyWindow(n.win.surf.h);
+                    }
+                    self.news = None;
+                }
+            }
+        }
         self.work();
         let on = veiled || self.live.iter().any(|l| *l) || self.docks.iter().any(|d| d.on);
         self.last = on.then_some(now);
@@ -1525,10 +1665,9 @@ fn start() -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    let old = desk::reg_str(windows::Win32::System::Registry::HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", "Nook").is_some();
     let first = !cfg::dir().join("config.json").exists();
     let cfg = Cfg::load();
-    if first || old {
+    if first || cfg.auto && desk::strayed() {
         desk::autostart(cfg.auto);
     }
     let main = window(MAIN, WS_POPUP, WS_EX_TOOLWINDOW, 0, 0, 0, 0, None)?;
@@ -1549,7 +1688,21 @@ fn start() -> Result<()> {
         }
         Err(e) => log(&format!("wallpaper: {e}")),
     }
-    let mut cx = Cx { cfg, g, wall, wall_was: None, wall_t: 1.0, ents: vec![], pics: HashMap::new(), asked: HashSet::new(), jobs, out: vec![], menu: None, dirty: false };
+    let mut cx = Cx {
+        cfg,
+        g,
+        wall,
+        wall_was: None,
+        wall_t: 1.0,
+        ents: vec![],
+        pics: HashMap::new(),
+        asked: HashSet::new(),
+        jobs,
+        up: Up::default(),
+        out: vec![],
+        menu: None,
+        dirty: false,
+    };
     let mut docks = vec![];
     for i in 0..cx.cfg.docks.len() {
         cx.cfg.turn(i);
@@ -1572,9 +1725,10 @@ fn start() -> Result<()> {
         sets: None,
         tasks: None,
         pick: None,
+        news: None,
         tx,
         rx,
-        live: [false; 5],
+        live: [false; 6],
         last: None,
         begun: false,
         listed: false,
@@ -1590,6 +1744,9 @@ fn start() -> Result<()> {
     }
     let wait = if age() < 150.0 && app.cx.cfg.intro { app.cx.cfg.delay * 1000.0 } else { 150.0 };
     app.after(T_START, wait.max(10.0) as u32);
+    if !quiet() || std::env::var("DOCKDESK_VER").is_ok() {
+        app.after(T_CHECK, wait as u32 + if quiet() { 1000 } else { 15_000 });
+    }
     desk_events(main);
     APP.with(|a| *a.borrow_mut() = Some(app));
 

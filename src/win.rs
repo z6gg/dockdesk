@@ -6,6 +6,7 @@ use crate::ui::*;
 use crate::Cx;
 use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
@@ -15,7 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const BAR: f32 = 42.0;
 // the three buttons at the right of the bar
 pub const BTNS: f32 = 118.0;
-// what the task manager has of them: it's left on the desktop, so there's only the X
+const LOGO: f32 = 20.0;
+// what the task manager and the news have of them: only the X
 pub const ONE: f32 = 46.0;
 // the least there is of the background's own colour, so everything stays easy to read
 fn least(mode: usize) -> f32 {
@@ -33,6 +35,7 @@ pub struct Win {
     pub s: f32,
     pub ui: Ui,
     title: &'static str,
+    logo: Option<ID2D1Bitmap1>,
     ink: Ink,
     track: bool,
     one: bool,
@@ -46,10 +49,15 @@ impl Win {
         let (s, a) = (crate::dock::dpi(px, py), crate::dock::work(px, py));
         let (w, h) = (((w * s) as i32).min(a.right - a.left - 20), ((h * s) as i32).min(a.bottom - a.top - 20));
         let (mut x, mut y, mut w, mut h) = ((a.left + a.right - w) / 2, (a.top + a.bottom - h) / 2, w, h);
-        let one = kind == crate::TASKS;
+        let one = kind == crate::TASKS || kind == crate::NEWS;
         let (mut st, mut ex, mut owner) = (WS_OVERLAPPEDWINDOW.0 & !WS_SYSMENU.0, WS_EX_NOREDIRECTIONBITMAP, None);
         let mut s = s;
-        if one {
+        if kind == crate::NEWS {
+            st &= !(WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
+            ex |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+            let far = (16.0 * s) as i32;
+            (x, y) = (a.right - w - far, a.bottom - h - far);
+        } else if one {
             // it belongs to the desktop, like a dock
             st &= !(WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
             ex |= WS_EX_TOOLWINDOW;
@@ -64,7 +72,7 @@ impl Win {
         }
         let hwnd = crate::window(kind, WINDOW_STYLE(st), ex, x, y, w, h, owner)?;
         unsafe {
-            let _ = SetWindowTextW(hwnd, &HSTRING::from(format!("{title} - DockDesk")));
+            let _ = SetWindowTextW(hwnd, &HSTRING::from(if title == "DockDesk" { "DockDesk".into() } else { format!("{title} - DockDesk") }));
             let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
             let round = DWMWCP_ROUND;
@@ -73,7 +81,18 @@ impl Win {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
         }
         let surf = cx.g.surf(hwnd, w as u32, h as u32, true)?;
-        Ok(Self { surf, s, ui: Ui { mx: -1.0, my: -1.0, ..Default::default() }, title, ink: Ink::default(), track: false, one, vis: Sp { x: 0.0, v: 0.0, to: 1.0 } })
+        let logo = if title == "DockDesk" { crate::desk::logo(&cx.g, (LOGO * s).round() as i32) } else { None };
+        Ok(Self {
+            surf,
+            s,
+            ui: Ui { mx: -1.0, my: -1.0, ..Default::default() },
+            title,
+            logo,
+            ink: Ink::default(),
+            track: false,
+            one,
+            vis: Sp { x: 0.0, v: 0.0, to: 1.0 },
+        })
     }
 
     pub fn show(&mut self, front: bool) {
@@ -82,6 +101,10 @@ impl Win {
     }
     pub fn hide(&mut self) {
         self.vis.to = 0.0;
+    }
+    // faded away after hide()
+    pub fn gone(&self) -> bool {
+        self.vis.to == 0.0 && self.vis.x < 0.01
     }
     // back down on the desktop, behind every other window
     pub fn sink(&self) {
@@ -130,6 +153,9 @@ impl Win {
             WM_SIZE if w as u32 != SIZE_MINIMIZED => self.surf.size(g, (l & 0xffff) as u32, (l >> 16 & 0xffff) as u32),
             WM_DPICHANGED => {
                 self.s = (w & 0xffff) as f32 / 96.0;
+                if self.logo.is_some() {
+                    self.logo = crate::desk::logo(g, (LOGO * self.s).round() as i32);
+                }
                 unsafe {
                     let r = *(l as *const RECT);
                     let _ = SetWindowPos(self.surf.h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -166,9 +192,16 @@ impl Win {
         let u = &mut self.ui;
         u.moving = inking || fading;
         let hwnd = self.surf.h;
-        let (title, one) = (self.title, self.one);
+        let (title, one, s, logo) = (self.title, self.one, self.s, self.logo.clone());
         self.surf.pen(g, || {
-            g.text(title, r(18.0, 0.0, w - btns - 20.0, BAR), 13.0, 600, p.text, Al::L);
+            let mut x = 18.0;
+            if let Some(b) = &logo {
+                let z = (LOGO * s).round() / s;
+                let q = |v: f32| (v * s).round() / s;
+                g.bmp(b, r(q(16.0), q((BAR - z) / 2.0), z, z), 1.0);
+                x = 45.0;
+            }
+            g.text(title, r(x, 0.0, w - btns - x - 2.0, BAR), if logo.is_some() { 13.5 } else { 13.0 }, 600, p.text, Al::L);
             let big = unsafe { IsZoomed(hwnd).as_bool() };
             for (i, t) in ["\u{E921}", if big { "\u{E923}" } else { "\u{E922}" }, "\u{E8BB}"].iter().enumerate().skip(one as usize * 2) {
                 let b = r(w - 112.0 + i as f32 * 36.0, 8.0, 32.0, 26.0);
