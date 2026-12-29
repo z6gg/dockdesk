@@ -1,19 +1,19 @@
-; the setup, made by .github/workflows/build.yml: ISCC /DVer=1.0.0 installer.iss
-#ifndef Ver
-  #define Ver "0.0.0"
+; the setup, made by .github/workflows/build.yml: ISCC /DAppVer=1.0.0 installer.iss
+#ifndef AppVer
+  #define AppVer "0.0.0"
 #endif
 
 [Setup]
 ; update.rs knows this one too
 AppId={{7C0E5B0A-3E0B-4B57-9C55-D0C4DE5C0001}
 AppName=DockDesk
-AppVersion={#Ver}
-AppVerName=DockDesk {#Ver}
+AppVersion={#AppVer}
+AppVerName=DockDesk {#AppVer}
 AppPublisher=z6
 AppPublisherURL=https://github.com/z6gg/dockdesk
 AppSupportURL=https://github.com/z6gg/dockdesk/issues
 AppUpdatesURL=https://github.com/z6gg/dockdesk/releases
-VersionInfoVersion={#Ver}
+VersionInfoVersion={#AppVer}
 DefaultDirName={localappdata}\Programs\DockDesk
 DisableProgramGroupPage=yes
 DisableDirPage=auto
