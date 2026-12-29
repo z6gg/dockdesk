@@ -825,6 +825,7 @@ impl Dock {
 
     pub fn enter(&mut self, cx: &mut Cx, anim: bool) {
         self.ready = true;
+        self.peek = false;
         let pos = cx.cfg.d.pos;
         let v = desk::screen();
         let (px, py) = pos.unwrap_or(((v.right - v.left) as f32 / 2.0 + v.left as f32, 10.0));
@@ -844,7 +845,7 @@ impl Dock {
             s.set(s.to);
         }
         self.title.set(cx.cfg.d.title_on as u8 as f32);
-        self.tabs.set(cx.cfg.d.tabs_on as u8 as f32);
+        self.tabs.set(self.tabs_there(cx) as u8 as f32);
         self.place(cx, true);
         self.vis.to = 1.0;
         unsafe {

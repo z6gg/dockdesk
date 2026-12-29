@@ -333,7 +333,7 @@ impl Settings {
                             let names: Vec<String> = (0..c.docks.len()).map(|i| c.dock(i).title.clone()).collect();
                             let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
                             let was = k.ch;
-                            k.choose("The one to change here", &names, &mut dock);
+                            k.choose("Dock to change", &names, &mut dock);
                             k.ch = was;
                         }
                         k.toggle("Show the name", "Double click it on the dock to change it", &mut c.d.title_on);
