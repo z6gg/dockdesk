@@ -564,7 +564,8 @@ impl Ui {
         let x = a.x + d + 22.0;
         let w = a.right() - x;
         g.text("Brightness", r(x, a.y, w, 18.0), 12.0, 400, p.sub, Al::L);
-        self.slider(g, p, key ^ 8, r(x, a.y + 20.0, w, 22.0), &mut va, 0.0, 1.0, va, 0.005);
+        let def = va;
+        self.slider(g, p, key ^ 8, r(x, a.y + 20.0, w, 22.0), &mut va, 0.0, 1.0, def, 0.005);
         let mut n = unhsv(hu, sa, va);
         if self.act != key && self.act != key ^ 8 {
             n = was;
