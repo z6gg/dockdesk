@@ -430,7 +430,10 @@ impl Settings {
                             k.slide("Edge depth", &mut l.depth, 4.0, 90.0, d.depth, 1.0, px);
                             k.slide("Color split", &mut l.disp, 0.0, 1.0, d.disp, 0.01, pct);
                             k.slide("Highlight", &mut l.spec, 0.0, 1.5, d.spec, 0.01, pct);
-                            k.slide("Light direction", &mut l.angle, 0.0, 360.0, d.angle, 1.0, |v| format!("{v:.0}\u{b0}"));
+                            k.toggle("Light follows the position", "The reflection moves with the dock, as if the light stood still", &mut l.roam);
+                            if !l.roam {
+                                k.slide("Light direction", &mut l.angle, 0.0, 360.0, d.angle, 1.0, |v| format!("{v:.0}\u{b0}"));
+                            }
                         }
                         k.slide("Saturation", &mut l.sat, 0.0, 2.5, d.sat, 0.01, pct);
                         k.slide("Brightness", &mut l.bright, 0.3, 1.8, d.bright, 0.01, pct);

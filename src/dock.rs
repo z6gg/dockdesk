@@ -1537,6 +1537,7 @@ impl Dock {
             }
             Hit::Item(key) => {
                 let b = self.body(cx);
+                let o = self.off(self.scroll.x);
                 let it = self.its.get_mut(&key).unwrap();
                 it.press.to = 1.0;
                 if dbl && !cx.cfg.single && gid(&key).is_none() {
@@ -1545,7 +1546,7 @@ impl Dock {
                 }
                 // the second click of a double click must not open it twice
                 self.opened |= dbl;
-                Grab::Item { ox: mx - b.x + self.off(self.scroll.x).0 - it.x.x, oy: my - b.y + self.off(self.scroll.x).1 - it.y.x, key, sx: mx, sy: my, live: false }
+                Grab::Item { ox: mx - b.x + o.0 - it.x.x, oy: my - b.y + o.1 - it.y.x, key, sx: mx, sy: my, live: false }
             }
             _ if free => hand,
             _ => return,

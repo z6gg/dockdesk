@@ -28,6 +28,8 @@ pub struct Look {
     pub disp: f32,
     pub spec: f32,
     pub angle: f32,
+    // the light stays in one place, so its reflection moves as the dock does
+    pub roam: bool,
 }
 
 impl Default for Look {
@@ -55,6 +57,7 @@ pub fn look(mode: usize) -> Look {
         disp: 0.0,
         spec: 0.0,
         angle: 45.0,
+        roam: true,
     };
     match mode {
         ACRYLIC => Look { opacity: 0.6, blur: 40.0, sat: 1.35, ..l },

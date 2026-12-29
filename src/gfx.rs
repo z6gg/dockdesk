@@ -410,10 +410,17 @@ impl Gfx {
             self.soften(b, k.blur * s);
         }
         let c = hex(k.color, 1.0);
-        let ang = k.angle.to_radians();
         let shs = SHADOW * s;
         let (bx, by, bw, bh) = back.map_or((0.0, 0.0, 1.0, 1.0), |(b, x, y)| (x, y, b.w as f32, b.h as f32));
         let ink = hex(k.line_c, 1.0);
+        let ang = k.angle.to_radians();
+        let (mut lx, mut ly) = (-ang.cos(), -ang.sin());
+        if k.roam && back.is_some() {
+            // a lamp in the middle, a bit above the screen
+            let (x, y) = (bw * 0.5 - bx - (a.x + a.w / 2.0) * s, -bh * 0.12 - by - (a.y + a.h / 2.0) * s);
+            let n = x.hypot(y).max(1.0);
+            (lx, ly) = (x / n, y / n);
+        }
         let p: [f32; 36] = [
             a.x * s,
             a.y * s,
@@ -435,8 +442,8 @@ impl Gfx {
             k.depth * s,
             k.disp,
             k.spec,
-            -ang.cos(),
-            -ang.sin(),
+            lx,
+            ly,
             k.frost,
             k.tint,
             k.sat,

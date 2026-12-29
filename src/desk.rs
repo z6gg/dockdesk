@@ -251,7 +251,7 @@ pub fn wall_load(was: &str) -> Result<Wall> {
         }
         // the file is still being written
         if lost && all.is_empty() && !was.is_empty() {
-            return Err(E_PENDING.into());
+            return Err(windows::Win32::Foundation::E_PENDING.into());
         }
         let own = |s: u32| (bg >> s & 255) as f32 / 255.0;
         let flat = own(0) * 0.3 + own(8) * 0.59 + own(16) * 0.11;
@@ -578,7 +578,7 @@ pub fn worker(out: Sender<Msg>) -> Sender<Job> {
                 Job::List => Msg::List(scan()),
                 Job::Wall(was) => match wall_load(&was) {
                     Ok(w) => Msg::Wall(Box::new(w)),
-                    Err(e) if e.code() == E_PENDING => Msg::Later,
+                    Err(e) if e.code() == windows::Win32::Foundation::E_PENDING => Msg::Later,
                     _ => continue,
                 },
                 Job::Icon(k, px) => match icon(&k, px) {
