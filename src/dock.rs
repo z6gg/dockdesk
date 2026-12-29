@@ -427,8 +427,10 @@ impl Dock {
     fn refit(&self, cx: &mut Cx) {
         if cx.cfg.d.fit {
             let n = self.count(cx).max(1);
-            cx.cfg.d.cols = cx.cfg.d.cols.floor().max(1.0);
-            cx.cfg.d.rows = n.div_ceil(cx.cfg.d.cols as usize) as f32;
+            let rows = n.div_ceil((cx.cfg.d.cols + 0.02).max(1.0) as usize);
+            if (cx.cfg.d.rows + 0.02) as usize != rows {
+                cx.cfg.d.rows = rows as f32;
+            }
         }
     }
 
@@ -441,9 +443,9 @@ impl Dock {
         let (a, z) = (self.area(), self.whole());
         let (cw, ch) = self.cell(cx);
         // a big icon size can ask for more than the screen has
-        cx.cfg.d.cols = cx.cfg.d.cols.min(((z.w - 2.0 * self.pads(cx)) / cw).floor()).max(1.0);
+        cx.cfg.d.cols = cx.cfg.d.cols.min((z.w - 2.0 * self.pads(cx)) / cw).max(1.0);
         let top = self.outer(cx, cx.cfg.d.cols, 1.0).2;
-        cx.cfg.d.rows = cx.cfg.d.rows.min(((z.h - 2.0 * self.pads(cx) - top) / ch).floor()).max(1.0);
+        cx.cfg.d.rows = cx.cfg.d.rows.min((z.h - 2.0 * self.pads(cx) - top) / ch).max(1.0);
         let (w, h, top) = self.outer(cx, cx.cfg.d.cols, cx.cfg.d.rows);
         let (o, k, m) = (self.goal(), cx.cfg.d.stick, cx.cfg.margin);
         // with the tabs out it still grows from the edge it grew from
@@ -516,18 +518,20 @@ impl Dock {
         cx.cfg.d.group(key).map_or(vec![], |g| g.items.iter().filter(|k| self.its.get(*k).is_some_and(|i| !i.gone)).cloned().collect())
     }
 
-    // columns, rows, cell width, and how long all of it is the way it scrolls
-    fn grid(&self, cx: &Cx, n: usize) -> (usize, usize, f32, f32) {
+    // columns, rows, a cell's size, and how long all of it is the way it scrolls
+    fn grid(&self, cx: &Cx, n: usize) -> (usize, usize, f32, f32, f32) {
         let (cw, ch) = self.cell(cx);
         let room = (self.w.to - 2.0 * self.pads(cx)).max(1.0);
         let cols = ((room / cw + 0.02).floor() as usize).max(1);
         let (rows, cw) = (((cx.cfg.d.rows + 0.02) as usize).max(1), room / cols as f32);
+        // what's left over is shared out between the rows
+        let ch = ((self.h.to - 2.0 * self.pads(cx) - self.top.to) / rows as f32).max(ch);
         if self.side {
             // what doesn't fit goes on beside it, a page at a time, so nothing moves to another place
             let (full, rest) = (n / (cols * rows), n % (cols * rows));
-            return (cols, rows, cw, (full * cols + rest.min(cols)) as f32 * cw);
+            return (cols, rows, cw, ch, (full * cols + rest.min(cols)) as f32 * cw);
         }
-        (cols, rows, cw, n.div_ceil(cols) as f32 * ch)
+        (cols, rows, cw, ch, n.div_ceil(cols) as f32 * ch)
     }
     // column and row of an icon
     fn spot(&self, i: usize, cols: usize, rows: usize) -> (usize, usize) {
@@ -555,7 +559,7 @@ impl Dock {
         r(d.x + p, d.y + p + self.top.x, (d.w - 2.0 * p).max(0.0), (d.h - 2.0 * p - self.top.x).max(0.0))
     }
     fn slack(&self, cx: &Cx) -> f32 {
-        let need = self.grid(cx, self.view(cx).len()).3;
+        let need = self.grid(cx, self.view(cx).len()).4;
         let p = 2.0 * self.pads(cx);
         (need - if self.side { self.w.to - p } else { self.h.to - p - self.top.to }).max(0.0)
     }
@@ -567,8 +571,7 @@ impl Dock {
             self.scroll.set(0.0);
         }
         let keys = self.view(cx);
-        let (cols, rows, cw, _) = self.grid(cx, keys.len());
-        let ch = self.cell(cx).1;
+        let (cols, rows, cw, ch, _) = self.grid(cx, keys.len());
         // whole pixels on the screen, seen from where the dock is going
         let (g, p, n) = (self.goal(), self.pads(cx), self.unit(cx) / 2.0);
         let (bx, by) = (g.x + p, g.y + p + self.top.to);
@@ -1338,8 +1341,7 @@ impl Dock {
         };
         let o = self.off(self.scroll.x);
         let (x, y) = (self.mx - b.x - ox + o.0, self.my - b.y - oy + o.1);
-        let (cols, rows, cw, _) = self.grid(cx, keys.len());
-        let ch = self.cell(cx).1;
+        let (cols, rows, cw, ch, _) = self.grid(cx, keys.len());
         let (c, l) = ((x.max(0.0) / cw) as usize, (y.max(0.0) / ch) as usize);
         let to = if self.side { c / cols * cols * rows + l.min(rows - 1) * cols + c % cols } else { l * cols + c.min(cols - 1) }.min(keys.len() - 1);
         let onto = keys.get(to).filter(|_| to != now && gid(key).is_none()).filter(|k| {
@@ -1452,22 +1454,34 @@ impl Dock {
             f.h
         };
         let snap = cx.cfg.size_snap;
+        // whole ones, or all the way to where the screen or the taskbar ends
+        let (free, m) = (self.area(), if cx.cfg.edge_snap { cx.cfg.margin } else { 0.0 });
+        let near = |k: f32, hi: f32, end: f32| {
+            if !snap {
+                return k.min(hi).max(1.0);
+            }
+            let ends = [end, if m > 0.0 { end } else { hi }];
+            let whole = k.round().min(hi.floor());
+            ends.into_iter().fold(whole, |b, q| if q <= hi + 0.01 && (q - k).abs() < (b - k).abs() { q } else { b }).max(1.0)
+        };
         let (hi_w, hi_h) = (if e & 1 != 0 { f.right() - a.x } else { a.right() - f.x }, if e & 2 != 0 { f.bottom() - a.y } else { a.bottom() - f.y });
         if e & 5 != 0 {
             let k = (w - 2.0 * p) / cw;
             let hi = (hi_w - 2.0 * p) / cw;
-            cx.cfg.d.cols = if snap { k.round().min(hi.floor()) } else { k.min(hi) }.max(1.0);
+            let end = if e & 1 != 0 { f.right() - free.x } else { free.right() - f.x } - m;
+            cx.cfg.d.cols = near(k, hi, (end - 2.0 * p) / cw);
         }
         let top = self.outer(cx, cx.cfg.d.cols, 1.0).2;
         if e & 10 != 0 {
             let k = (h - 2.0 * p - top) / ch;
             let hi = (hi_h - 2.0 * p - top) / ch;
-            cx.cfg.d.rows = if snap { k.round().min(hi.floor()) } else { k.min(hi) }.max(1.0);
+            let end = if e & 2 != 0 { f.bottom() - free.y } else { free.bottom() - f.y } - m;
+            cx.cfg.d.rows = near(k, hi, (end - 2.0 * p - top) / ch);
         }
         if cx.cfg.d.fit {
             if e & 5 == 0 {
                 // taller means fewer columns
-                cx.cfg.d.cols = self.count(cx).max(1).div_ceil(cx.cfg.d.rows.round().max(1.0) as usize) as f32;
+                cx.cfg.d.cols = self.count(cx).max(1).div_ceil((cx.cfg.d.rows + 0.02).max(1.0) as usize) as f32;
             }
             self.refit(cx);
         }
@@ -1613,7 +1627,7 @@ impl Dock {
             return;
         }
         let m = self.slack(cx);
-        self.scroll.to = (self.scroll.to - d * if self.side { self.grid(cx, 1).2 } else { self.cell(cx).1 }).clamp(0.0, m);
+        self.scroll.to = (self.scroll.to - d * if self.side { self.grid(cx, 1).2 } else { self.grid(cx, 1).3 }).clamp(0.0, m);
         if m > 0.0 {
             self.bar.x = 1.0;
         }
