@@ -457,7 +457,7 @@ impl Gfx {
             ink[0],
             ink[1],
             ink[2],
-            0.0,
+            k.small as u8 as f32,
         ];
         let e = a.grow(if shadow > 0.0 { SHADOW } else { 2.0 });
         unsafe {

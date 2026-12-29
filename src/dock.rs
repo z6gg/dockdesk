@@ -2370,14 +2370,14 @@ impl Dock {
         let (p, inking) = self.ink.pal(&c, lum, 0.0, dt);
         let look = c.dressed();
         // a new wallpaper fades in over the one before it
-        let glass = |cx: &Cx, surf: &Surf, a: R, rad: f32, min: f32, fade: f32, shadow: f32| {
+        let glass = |cx: &Cx, surf: &Surf, look: &Look, a: R, rad: f32, min: f32, fade: f32, shadow: f32| {
             let new = cx.wall.as_ref().map(|w| (w, 0.0, 0.0));
             match cx.wall_was.as_ref().filter(|_| cx.wall_t < 1.0) {
                 Some(w) => {
-                    g.glass(surf, a, rad, c.mode, &look, min, Some((w, 0.0, 0.0)), fade, shadow);
-                    g.glass(surf, a, rad, c.mode, &look, min, new, fade * cx.wall_t, 0.0);
+                    g.glass(surf, a, rad, c.mode, look, min, Some((w, 0.0, 0.0)), fade, shadow);
+                    g.glass(surf, a, rad, c.mode, look, min, new, fade * cx.wall_t, 0.0);
                 }
-                _ => g.glass(surf, a, rad, c.mode, &look, min, new, fade, shadow),
+                _ => g.glass(surf, a, rad, c.mode, look, min, new, fade, shadow),
             }
         };
         // while it comes in it's a round piece, and its corners settle as it opens
@@ -2388,7 +2388,7 @@ impl Dock {
             }
             _ => c.radius,
         };
-        glass(cx, &self.surf, d, round, 0.0, v, c.shadow);
+        glass(cx, &self.surf, &look, d, round, 0.0, v, c.shadow);
 
         let mut edit = self.edit.take();
         let body = self.body(cx);
@@ -2527,7 +2527,7 @@ impl Dock {
             let (tx, ty) = self.its.get(&key).map_or(full.mid(), |i| (org.0 + i.x.x, org.1 + i.y.x - if c.labels { LABEL / 2.0 } else { 0.0 }));
             let cur = r(mix(tx - n / 2.0, full.x, t), mix(ty - n / 2.0, full.y, t), mix(n, full.w, t), mix(n, full.h, t));
             let shown = (t * 5.0).min(1.0) * v;
-            glass(cx, surf, cur, mix(n * 0.24, c.radius.clamp(12.0, 22.0), t), 0.7, shown, c.shadow.max(0.3) * t);
+            glass(cx, surf, &look, cur, mix(n * 0.24, c.radius.clamp(12.0, 22.0), t), 0.7, shown, c.shadow.max(0.3) * t);
             let mut own = Ink::default();
             let (p, _) = own.pal(&c, behind(cx, full), 0.7, dt);
             surf.pen(&g, || {
@@ -2563,7 +2563,9 @@ impl Dock {
         let a = self.tip.x.clamp(0.0, 1.0) * v;
         if a > 0.01 {
             let q = self.tip_box();
-            glass(cx, surf, q, 9.0, 0.7, a, 0.22);
+            // it's too small for all that glass does
+            let calm = Look { small: true, refract: look.refract.min(8.0), depth: look.depth.min(8.0), disp: 0.0, ..look.clone() };
+            glass(cx, surf, &calm, q, 10.0, 0.7, a, 0.22);
             let mut own = Ink::default();
             let (p, _) = own.pal(&c, behind(cx, q), 0.7, dt);
             surf.pen(&g, || match &mut edit {

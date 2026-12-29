@@ -76,7 +76,11 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
         float f = dot(nr, l.xy);
         float rim = smoothstep(-2.4 * u, -.7 * u, d);
         hl = rim * g.w * (.12 + .8 * pow(abs(f), 3)) + pow(t, 4) * g.w * (.03 + .16 * saturate(f));
-        o1 *= 1 - pow(t, 3) * .14 * saturate(-f);
+        if (o.w > .5) {
+            // something small: just a soft shine at two corners across from each other, fading along the edges
+            float2 q = p / h;
+            hl = smoothstep(-1.9 * u, -.5 * u, d) * g.w * (.07 + .42 * pow(abs(q.x + q.y) * .5, 3));
+        } else o1 *= 1 - pow(t, 3) * .14 * saturate(-f);
     } else {
         if (m.y > .5) o1 += n * .03;
     }
