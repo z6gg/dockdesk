@@ -328,8 +328,8 @@ pub struct Ui {
     pub edit: Option<Edit>,
     // nothing outside of this reacts to the mouse
     pub area: Option<R>,
-    vals: HashMap<u64, Sp>,
-    wheel_pic: Option<ID2D1Bitmap1>,
+    pub vals: HashMap<u64, Sp>,
+    pub wheel_pic: Option<ID2D1Bitmap1>,
 }
 
 pub fn id(s: &str) -> u64 {
