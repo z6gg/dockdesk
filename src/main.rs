@@ -1,7 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(clippy::too_many_arguments)]
 mod anim;
-mod badge;
 mod cfg;
 mod desk;
 mod dock;
@@ -66,7 +65,6 @@ const T_SAVE: usize = 4;
 const T_LIST: usize = 5;
 const T_MODAL: usize = 6;
 const T_WATCH: usize = 7;
-const T_BADGE: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Flag {
@@ -162,7 +160,6 @@ struct App {
     asked: usize,
     veil: Option<Veil>,
     sig: String,
-    badge: String,
     icons: [HICON; 2],
     last_dt: f32,
     menu: Option<Menu>,
@@ -480,26 +477,6 @@ impl App {
         }
     }
 
-    // the icon follows the background: its style, its color and the secondary one
-    fn redraw_badge(&mut self) {
-        let k = badge::Skin::of(&self.cx.cfg);
-        let sig = format!("{} {} {} {:?}", k.mode, k.color, k.op, k.acc);
-        unsafe {
-            let (small, big) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CXICON).max(48));
-            if sig != self.badge {
-                let new = [badge::hicon(small, &k), badge::hicon(big, &k)].map(|i| i.unwrap_or_default());
-                let old = std::mem::replace(&mut self.icons, new);
-                let first = std::mem::replace(&mut self.badge, sig).is_empty();
-                if !quiet() {
-                    self.tray(if first { NIM_ADD } else { NIM_MODIFY });
-                }
-                self.dress();
-                for i in old.into_iter().filter(|i| !i.is_invalid()) {
-                    let _ = DestroyIcon(i);
-                }
-            }
-        }
-    }
     fn dress(&self) {
         let wins = [self.sets.as_ref().map(|s| s.win.surf.h), self.tasks.as_ref().map(|t| t.win.surf.h)];
         for h in wins.into_iter().flatten() {
@@ -868,10 +845,8 @@ impl App {
                                 desk::icons(false, false);
                             }
                         }
-                        self.redraw_badge();
                         self.live = [true; 4];
                     }
-                    T_BADGE => self.redraw_badge(),
                     T_WATCH => {
                         let mut any = false;
                         for i in 0..self.docks.len() {
@@ -956,7 +931,6 @@ impl App {
         }
         if std::mem::take(&mut self.cx.dirty) {
             self.after(T_SAVE, 600);
-            self.after(T_BADGE, 90);
         }
     }
 
@@ -1177,6 +1151,14 @@ impl App {
     }
 }
 
+// the program's own icon
+fn icon(n: i32) -> HICON {
+    unsafe {
+        let i = GetModuleHandleW(None).and_then(|m| LoadImageW(Some(m.into()), PCWSTR(1 as _), IMAGE_ICON, n, n, LR_SHARED));
+        i.map_or(HICON::default(), |i| HICON(i.0))
+    }
+}
+
 // takes one of the windows on the desktop away
 fn shut(h: HWND) {
     LEAVING.set(true);
@@ -1192,9 +1174,6 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--kill") {
         let pids = args.get(i + 1).map_or(vec![], |l| l.split(',').filter_map(|p| p.parse().ok()).collect());
         return procs::kill(pids, false);
-    }
-    if let Some(i) = args.iter().position(|a| a == "--icons") {
-        return badge::files(std::path::Path::new(args.get(i + 1).map_or(".", |s| s)));
     }
     unsafe {
         let m = CreateMutexW(None, false, if quiet() { w!("Local\\DockDeskTest") } else { w!("Local\\DockDeskOne") }).unwrap_or_default();
@@ -1301,8 +1280,7 @@ fn start() -> Result<()> {
         asked: 0,
         veil: None,
         sig,
-        badge: String::new(),
-        icons: [HICON::default(); 2],
+        icons: [(SM_CXSMICON, 16), (SM_CXICON, 48)].map(|(m, least)| icon(unsafe { GetSystemMetrics(m) }.max(least))),
         last_dt: 1.0 / 60.0,
         menu: None,
         sets: None,
@@ -1316,8 +1294,8 @@ fn start() -> Result<()> {
         hidden: false,
         auto,
     };
-    app.redraw_badge();
     if !quiet() {
+        app.tray(NIM_ADD);
         app.hotkey();
     }
     let wait = if age() < 150.0 && app.cx.cfg.intro { app.cx.cfg.delay * 1000.0 } else { 150.0 };
