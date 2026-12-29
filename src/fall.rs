@@ -84,7 +84,7 @@ impl Fall {
             let a = hit(&mut q.x, &mut q.vx, lo_x, hi_x, v.0);
             let low = q.y > hi_y;
             let c = hit(&mut q.y, &mut q.vy, lo_y, hi_y, v.1);
-            if a.max(c) > 1100.0 && gone < most && luck < 0.16 {
+            if a.max(c) > 700.0 && gone < most && luck < 0.3 {
                 // hard enough to break through
                 q.out = true;
                 gone += 1;

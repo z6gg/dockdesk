@@ -538,6 +538,11 @@ impl Dock {
             (i % cols, i / cols)
         }
     }
+    // icons fade as they go past the ends instead of being cut off there
+    fn seen(&self, x: f32, y: f32, b: R, n: f32) -> f32 {
+        let (at, len) = if self.side { (x, b.w) } else { (y, b.h) };
+        (((at + n).min(len + n - at) / (2.0 * n)).clamp(0.0, 1.0) * 1.15).min(1.0).powi(2)
+    }
     fn off(&self, v: f32) -> (f32, f32) {
         if self.side {
             (v, 0.0)
@@ -626,7 +631,8 @@ impl Dock {
         let gap = z * if n <= 4 { 0.065 } else { 0.05 };
         let step = z * k + gap;
         let at = |j: usize| (j as f32 - (m - 1) as f32 / 2.0) * step;
-        (at(i % m), at(i / m), z * k)
+        // two sit in the middle, not at the top
+        (at(i % m), if n <= 2 { 0.0 } else { at(i / m) }, z * k)
     }
     fn merge(&mut self, cx: &mut Cx, key: &str, into: &str) {
         let d = &mut cx.cfg.d;
@@ -1817,6 +1823,7 @@ impl Dock {
         mv |= self.title.step(dt, 20.0) | self.tabs.step(dt, 22.0) | self.scroll.step(dt, 20.0) | self.vis.step(dt, slow);
         self.bar.to = 0.0;
         if !self.scroll.rest() {
+            self.point(cx);
             self.bar.x = 1.0;
         }
         mv |= self.bar.step(dt, 3.0);
@@ -1943,7 +1950,7 @@ impl Dock {
         let over = match (&self.edit, &hot) {
             (Some((What::Item(k), e)), _) => Some((k.clone(), e.text(), true)),
             (None, Hit::Item(k)) if self.open.as_ref().is_some_and(|o| o.key == *k) => None,
-            (None, Hit::Item(k) | Hit::Kid(k)) if cx.cfg.tips && !cx.cfg.labels && matches!(self.grab, Grab::No) && self.fall.is_none() => {
+            (None, Hit::Item(k) | Hit::Kid(k)) if cx.cfg.tips && !cx.cfg.labels && matches!(self.grab, Grab::No) && self.fall.is_none() && self.scroll.rest() => {
                 self.its.get(k).map(|i| (k.clone(), i.name.clone(), false))
             }
             _ => None,
@@ -2163,7 +2170,7 @@ impl Dock {
                 r(0.0, 0.0, 99999.0, 99999.0)
             } else {
                 if self.side {
-                    r(body.x - over, body.y - 6.0, body.w + over + under, body.h + 14.0)
+                    r(d.x + 2.0, body.y - 6.0, d.w - 4.0, body.h + 14.0)
                 } else {
                     r(d.x, body.y - over, d.w, body.h + over + under)
                 }
@@ -2179,11 +2186,17 @@ impl Dock {
                     dx = w.dir * (1.0 - t) * body.w * 0.55;
                     op = v * t;
                 }
-                let half = self.cell(cx).0.max(self.cell(cx).1);
+                let (half, n) = (self.cell(cx).0.max(self.cell(cx).1), self.unit(cx) / 2.0);
                 for k in keys.iter().filter(|k| Some(*k) != lift.as_ref()) {
                     let (x, y) = (self.its[k].x.x - off.0, self.its[k].y.x - off.1);
-                    if loose || y > -half && y < body.h + half && x > -half && x < body.w + half {
-                        self.icon(cx, k, org, dx, op, &p, false);
+                    if loose {
+                        // only what will be in sight when everything is back
+                        let i = &self.its[k];
+                        if self.seen(i.x.to - off.0, i.y.to - off.1, body, n) > 0.5 {
+                            self.icon(cx, k, org, dx, op, &p, false);
+                        }
+                    } else if y > -half && y < body.h + half && x > -half && x < body.w + half {
+                        self.icon(cx, k, org, dx, op * self.seen(x, y, body, n), &p, false);
                     }
                 }
                 for k in self.its.iter().filter(|i| i.1.gone && i.1.join.to < 0.5).map(|i| i.0.clone()).collect::<Vec<_>>() {
@@ -2195,9 +2208,13 @@ impl Dock {
             }
             let m = self.slack(cx);
             if m > 0.0 && self.bar.x > 0.01 {
-                let len = if self.side { body.w } else { body.h };
-                let k = (len * len / (len + m)).max(24.0);
-                let at = (len - k) * (self.scroll.x / m).clamp(0.0, 1.0);
+                // clear of the round corners
+                let cut = if self.side { round * 0.8 - (body.x - d.x) } else { round * 0.8 - (d.bottom() - body.bottom()) }.max(0.0);
+                let up = if self.side { cut } else { (round * 0.8 - (body.y - d.y)).max(0.0) };
+                let all = if self.side { body.w } else { body.h };
+                let len = (all - cut - up).max(30.0);
+                let k = (len * all / (all + m)).max(24.0);
+                let at = up + (len - k) * (self.scroll.x / m).clamp(0.0, 1.0);
                 let q = if self.side { r(body.x + at, d.bottom() - 7.0, k, 3.0) } else { r(d.right() - 7.0, body.y + at, 3.0, k) };
                 g.fill(q, 2.0, alpha(if c.acc_on { p.acc } else { p.faint }, self.bar.x.min(1.0) * v));
             }

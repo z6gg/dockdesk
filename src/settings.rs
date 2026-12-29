@@ -398,7 +398,6 @@ impl Settings {
                         k.slide("Icon size", &mut c.icon, 20.0, 128.0, d.icon, 2.0, px);
                         k.slide("Space between icons", &mut c.gap, 2.0, 60.0, d.gap, 1.0, px);
                         k.slide("Space around them", &mut c.pad, 0.0, 40.0, d.pad, 1.0, px);
-                        k.slide("Corner radius", &mut c.radius, 0.0, 60.0, d.radius, 1.0, px);
                         k.toggle("Make dock fit all items", "It gets as many rows as its icons need, and never has to scroll", &mut c.d.fit);
                         k.toggle("Always scroll sideways", "When there are more icons than fit", &mut c.side);
                         let on = !c.side;
@@ -437,6 +436,7 @@ impl Settings {
                         }
                         k.slide("Saturation", &mut l.sat, 0.0, 2.5, d.sat, 0.01, pct);
                         k.slide("Brightness", &mut l.bright, 0.3, 1.8, d.bright, 0.01, pct);
+                        k.slide("Corner radius", &mut c.radius, 0.0, 60.0, Cfg::default().radius, 1.0, px);
                         k.slide("Shadow", &mut c.shadow, 0.0, 1.0, 0.35, 0.01, pct);
                         k.toggle("Outline", "A line around the dock and the menus", &mut l.line);
                         if l.line {
