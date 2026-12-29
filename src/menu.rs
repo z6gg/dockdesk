@@ -95,6 +95,7 @@ impl Menu {
     pub fn new(cx: &Cx, es: Vec<Entry>, at: POINT) -> Result<Self> {
         let s = crate::dock::dpi(at.x as f32, at.y as f32);
         let a = crate::dock::work(at.x as f32, at.y as f32);
+        let es: Vec<Entry> = es.into_iter().skip_while(|e| e.sep).collect();
         let (mw, mh) = most(&cx.g, &es);
         let p = page(&cx.g, es);
         let (x, y) = (at.x as f32 / s, at.y as f32 / s);
@@ -264,11 +265,14 @@ impl Menu {
         let c = &cx.cfg;
         let a = self.rect();
         let o = self.open.x.clamp(0.0, 1.0);
-        let min = 0.35;
+        // glass stays readable over anything
+        let min = if c.mode == crate::cfg::GLASS { 0.5 } else { 0.35 };
+        let mut k = c.look().clone();
+        k.blur = k.blur.max(14.0);
         let lum = self.back.as_ref().map_or(0.2, |b| b.lum);
         let p = pal(c, lum, min);
         let rad = c.radius.min(14.0);
-        g.glass(&self.surf, a, rad, c.mode, c.look(), min, self.back.as_ref().map(|b| (b, 0.0, 0.0)), o, 0.4);
+        g.glass(&self.surf, a, rad, c.mode, &k, min, self.back.as_ref().map(|b| (b, 0.0, 0.0)), o, 0.4);
         self.surf.pen(&g, || {
             g.clip(a.grow(-1.0));
             let ir = (rad - PAD + 1.0).max(5.0);

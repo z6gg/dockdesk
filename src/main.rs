@@ -965,4 +965,21 @@ fn desk_events(h: HWND) {
             | SHCNE_ASSOCCHANGED.0;
         SHChangeNotifyRegister(h, SHCNRF_SOURCE(SHCNRF_ShellLevel.0 | SHCNRF_InterruptLevel.0), what as i32, WM_LIST, ids.len() as i32, ids.as_ptr());
     }
+    // the shell doesn't tell about files made by programs that don't tell it
+    std::thread::spawn(|| unsafe {
+        use windows::Win32::Storage::FileSystem::*;
+        let hs: Vec<HANDLE> = [&FOLDERID_Desktop, &FOLDERID_PublicDesktop]
+            .iter()
+            .filter_map(|f| {
+                FindFirstChangeNotificationW(&HSTRING::from(desk::folder(f).as_os_str()), false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME).ok()
+            })
+            .collect();
+        while !hs.is_empty() {
+            let i = WaitForMultipleObjects(&hs, false, INFINITE).0 as usize;
+            if i >= hs.len() || FindNextChangeNotification(hs[i]).is_err() {
+                break;
+            }
+            post(WM_LIST, 0, 0);
+        }
+    });
 }

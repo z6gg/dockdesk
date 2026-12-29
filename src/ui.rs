@@ -29,7 +29,18 @@ pub fn pal(c: &Cfg, behind: f32, min: f32) -> Pal {
     let v = |a: f32| [n, n, n, a];
     let ac = if c.acc_win { crate::desk::accent() } else { c.acc };
     let (acc, on_acc) = if c.acc_on {
-        (hex(ac, 1.0), if lum(ac) > 0.6 { hex(0x111114, 1.0) } else { hex(0xffffff, 1.0) })
+        // one that would drown in the background gets lighter or darker until it doesn't
+        let mut a = hex(ac, 1.0);
+        let lu = |a: &[f32; 4]| a[0] * 0.3 + a[1] * 0.59 + a[2] * 0.11;
+        for _ in 0..24 {
+            if (lu(&a) - l).abs() > 0.34 && (lu(&a) > l) != light {
+                break;
+            }
+            for v in &mut a[..3] {
+                *v = if light { *v * 0.9 } else { (*v * 1.1 + 0.02).min(1.0) };
+            }
+        }
+        (a, if lu(&a) > 0.6 { hex(0x111114, 1.0) } else { hex(0xffffff, 1.0) })
     } else {
         (hex(ink, 0.92), if light { hex(0xffffff, 1.0) } else { hex(0x141417, 1.0) })
     };

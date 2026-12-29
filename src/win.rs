@@ -30,7 +30,7 @@ impl Win {
         let (s, a) = (crate::dock::dpi(px, py), crate::dock::work(px, py));
         let (w, h) = (((w * s) as i32).min(a.right - a.left - 20), ((h * s) as i32).min(a.bottom - a.top - 20));
         let (x, y) = ((a.left + a.right - w) / 2, (a.top + a.bottom - h) / 2);
-        let hwnd = crate::window(kind, WS_OVERLAPPEDWINDOW, WS_EX_NOREDIRECTIONBITMAP, x, y, w, h, None)?;
+        let hwnd = crate::window(kind, WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 & !WS_SYSMENU.0), WS_EX_NOREDIRECTIONBITMAP, x, y, w, h, None)?;
         unsafe {
             let _ = SetWindowTextW(hwnd, &HSTRING::from(format!("{title} - Nook")));
             let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
