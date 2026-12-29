@@ -150,6 +150,7 @@ thread_local! {
     static Q: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static CUR: Cell<PCWSTR> = const { Cell::new(IDC_ARROW) };
+    static AT: Cell<POINT> = const { Cell::new(POINT { x: 0, y: 0 }) };
     static TYPING: Cell<bool> = const { Cell::new(false) };
     // things with a message loop of their own, run when nothing is borrowed
     static LATER: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(vec![]) };
@@ -173,6 +174,62 @@ pub fn post(m: u32, w: usize, l: isize) {
         let _ = PostMessageW(Some(HWND(MAIN_H.load(Relaxed) as _)), m, WPARAM(w), LPARAM(l));
     }
 }
+// for tests: with NOOK_DIR set everything stays off the screen, beside one that's in use, with settings of its own
+pub fn quiet() -> bool {
+    static Q: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *Q.get_or_init(|| std::env::var("NOOK_DIR").is_ok())
+}
+const AWAY: i32 = 20000;
+
+pub fn show(h: HWND, front: bool) {
+    unsafe {
+        let back = IsIconic(h).as_bool();
+        let _ = ShowWindow(
+            h,
+            if quiet() || !front {
+                SW_SHOWNA
+            } else if back {
+                SW_RESTORE
+            } else {
+                SW_SHOW
+            },
+        );
+        if front {
+            focus(h);
+        }
+    }
+}
+pub fn focus(h: HWND) {
+    if !quiet() {
+        unsafe {
+            let _ = SetForegroundWindow(h);
+            let _ = SetFocus(Some(h));
+        }
+    }
+}
+pub fn hold(h: HWND) {
+    if !quiet() {
+        unsafe { SetCapture(h) };
+    }
+}
+pub fn track(h: HWND) {
+    if !quiet() {
+        unsafe {
+            let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
+        }
+    }
+}
+pub fn mouse() -> POINT {
+    let mut p = POINT::default();
+    if quiet() {
+        return AT.get();
+    }
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    p
+}
+
 pub fn wake() {
     post(WM_WAKE, 0, 0);
 }
@@ -193,7 +250,8 @@ pub fn again(why: &str) -> ! {
 
 pub fn window(kind: isize, st: WINDOW_STYLE, ex: WINDOW_EX_STYLE, x: i32, y: i32, w: i32, h: i32, owner: Option<HWND>) -> Result<HWND> {
     unsafe {
-        let class = w!("NookWindow");
+        let class = if quiet() { w!("NookTest") } else { w!("NookWindow") };
+        let (x, owner) = if quiet() { (x - AWAY, None) } else { (x, owner) };
         let inst = GetModuleHandleW(None)?;
         let icon = LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default();
         RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: class, hIcon: icon, ..Default::default() });
@@ -398,11 +456,7 @@ impl App {
                 let _ = DestroyWindow(m.surf.h);
             }
         }
-        let mut p = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut p);
-        }
-        match Menu::new(&self.cx, es, p) {
+        match Menu::new(&self.cx, es, mouse()) {
             Ok(m) => self.menu = Some(m),
             Err(e) => log(&format!("menu: {e}")),
         }
@@ -411,6 +465,13 @@ impl App {
     }
 
     fn on(&mut self, e: Ev) {
+        if quiet() && (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&e.m) {
+            let mut p = POINT { x: (e.l & 0xffff) as i16 as i32, y: (e.l >> 16 & 0xffff) as i16 as i32 };
+            unsafe {
+                let _ = ClientToScreen(HWND(e.h as _), &mut p);
+            }
+            AT.set(POINT { x: p.x + AWAY, y: p.y });
+        }
         let cx = &mut self.cx;
         match e.k {
             MAIN => self.on_main(e),
@@ -750,7 +811,7 @@ fn main() {
         return procs::kill(pids, false);
     }
     unsafe {
-        let m = CreateMutexW(None, false, w!("Local\\NookOne")).unwrap_or_default();
+        let m = CreateMutexW(None, false, if quiet() { w!("Local\\NookTest") } else { w!("Local\\NookOne") }).unwrap_or_default();
         // the one before may still be on its way out
         let r = WaitForSingleObject(m, if has("--again") { 5000 } else { 0 });
         if r == WAIT_TIMEOUT {
@@ -765,7 +826,7 @@ fn main() {
             } else {
                 0
             };
-            if let Ok(h) = FindWindowW(w!("NookWindow"), w!("NookMain")) {
+            if let Ok(h) = FindWindowW(if quiet() { w!("NookTest") } else { w!("NookWindow") }, w!("NookMain")) {
                 let mut pid = 0;
                 GetWindowThreadProcessId(h, Some(&mut pid));
                 let _ = AllowSetForegroundWindow(pid);
@@ -832,8 +893,10 @@ fn start() -> Result<()> {
     drag::accept(dock.surf.h);
     let auto = cx.cfg.auto;
     let app = App { cx, main, dock, menu: None, sets: None, tasks: None, tx, rx, live: [false; 4], last: None, begun: false, listed: false, hidden: false, auto };
-    app.tray(NIM_ADD);
-    app.hotkey();
+    if !quiet() {
+        app.tray(NIM_ADD);
+        app.hotkey();
+    }
     let wait = if age() < 150.0 && app.cx.cfg.intro { app.cx.cfg.delay * 1000.0 } else { 150.0 };
     app.after(T_START, wait.max(10.0) as u32);
     desk_events(main);

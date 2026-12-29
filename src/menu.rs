@@ -108,10 +108,7 @@ impl Menu {
         let back = if solid { None } else { desk::shot(&cx.g, px, py, w, h).ok() };
         let hwnd = crate::window(crate::MENU, WS_POPUP, WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, px, py, w, h, None)?;
         let surf = cx.g.surf(hwnd, w as u32, h as u32, false)?;
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(hwnd);
-        }
+        crate::show(hwnd, true);
         Ok(Self {
             surf,
             s,

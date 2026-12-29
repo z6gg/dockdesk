@@ -67,7 +67,6 @@ pub struct Edit {
     blink: f32,
     size: f32,
     wt: u16,
-    stale: bool,
     fresh: bool,
     drag: bool,
 }
@@ -101,17 +100,12 @@ impl Edit {
             blink: 0.0,
             size,
             wt,
-            stale: true,
             fresh: true,
             drag: false,
         }
     }
     pub fn text(&self) -> String {
         self.t.iter().map(|c| c.c).collect()
-    }
-    pub fn size(&mut self, s: f32) {
-        self.size = s;
-        self.stale = true;
     }
     fn span(&self) -> (usize, usize) {
         (self.at.min(self.from), self.at.max(self.from))
@@ -123,7 +117,6 @@ impl Edit {
             self.gone.push(c);
         }
         (self.at, self.from) = (a, a);
-        self.stale = true;
     }
     pub fn put(&mut self, s: &str) {
         self.cut();
@@ -136,7 +129,6 @@ impl Edit {
             self.at += 1;
         }
         self.from = self.at;
-        self.stale = true;
     }
     pub fn key(&mut self, vk: u32) -> Did {
         let (ctrl, shift) = (held(0x11), held(0x10));
@@ -244,9 +236,6 @@ impl Edit {
         (self.from, self.at) = (0, self.t.len());
         self.drag = false;
     }
-    pub fn wide(&self, g: &Gfx) -> f32 {
-        g.width(&self.text(), self.size, self.wt)
-    }
     pub fn draw(&mut self, g: &Gfx, a: R, al: Al, p: &Pal, dt: f32) {
         let s = self.text();
         let stops = g.stops(&s, self.size, self.wt);
@@ -270,7 +259,6 @@ impl Edit {
             }
             self.fresh = false;
         }
-        self.stale = false;
         for s in [&mut self.caret, &mut self.lo, &mut self.hi] {
             s.step(dt, 38.0);
         }
@@ -354,12 +342,6 @@ impl Ui {
     }
     pub fn jump(&mut self, key: u64, x: f32) {
         self.vals.insert(key, Sp::at(x));
-    }
-    pub fn forget(&mut self, key: u64) {
-        self.vals.remove(&key);
-    }
-    pub fn is(&self, key: u64) -> bool {
-        self.act == key
     }
     pub fn click(&mut self, key: u64, a: R) -> bool {
         let o = self.over(a);

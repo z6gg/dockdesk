@@ -40,6 +40,9 @@ pub fn accent() -> u32 {
 }
 
 pub fn autostart(on: bool) {
+    if crate::quiet() {
+        return;
+    }
     let run = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     unsafe {
         if on {
@@ -74,6 +77,18 @@ fn list() -> Option<HWND> {
     }
 }
 
+// the desktop's own menu, for a click beside the dock
+pub fn desk_menu(x: i32, y: i32) {
+    unsafe {
+        if let Some(v) = list().and_then(|l| GetParent(l).ok()) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(v, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            let _ = PostMessageW(Some(v), WM_CONTEXTMENU, WPARAM(v.0 as usize), LPARAM(((y as isize) << 16) | (x as isize & 0xffff)));
+        }
+    }
+}
+
 fn see(h: HWND, a: f32) {
     unsafe {
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), (a.clamp(0.0, 1.0) * 255.0) as u8, LWA_ALPHA);
@@ -94,6 +109,9 @@ pub fn icons(show: bool, slow: bool) {
 }
 
 pub fn icons_now(show: bool, slow: bool) {
+    if crate::quiet() {
+        return;
+    }
     let Some(h) = list() else { return };
     unsafe {
         let seen = IsWindowVisible(h).as_bool();

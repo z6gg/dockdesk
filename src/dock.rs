@@ -100,6 +100,7 @@ pub struct Dock {
     intro: Option<(f32, bool)>,
     pub drop: Option<String>,
     pub ready: bool,
+    shade: bool,
     track: bool,
 }
 
@@ -161,6 +162,7 @@ impl Dock {
             intro: None,
             drop: None,
             ready: false,
+            shade: true,
             track: false,
         })
     }
@@ -615,10 +617,7 @@ impl Dock {
         };
         self.edit = Some((what, e));
         self.settle(cx);
-        unsafe {
-            let _ = SetForegroundWindow(self.surf.h);
-            let _ = SetFocus(Some(self.surf.h));
-        }
+        crate::focus(self.surf.h);
     }
 
     pub fn finish(&mut self, cx: &mut Cx, ok: bool) {
@@ -684,21 +683,19 @@ impl Dock {
 
     pub fn at(&self, cx: &Cx, mx: f32, my: f32) -> Hit {
         let d = self.rect();
-        if !d.grow(7.0).has(mx, my) || self.vis.to < 0.5 {
+        if !d.grow(9.0).has(mx, my) || self.vis.to < 0.5 {
             return Hit::Out;
         }
         if cx.cfg.sizing && !cx.cfg.locked {
-            let near = |a: f32, b: f32, k: f32| (a - b).abs() < k;
-            let mut e = near(mx, d.x, 7.0) as u8 | (near(my, d.y, 7.0) as u8) << 1 | (near(mx, d.right(), 7.0) as u8) << 2 | (near(my, d.bottom(), 7.0) as u8) << 3;
+            // most of the handle is outside, the room inside is for moving it
+            let far = [mx - d.x, my - d.y, d.right() - mx, d.bottom() - my];
+            let mut e = (0..4).filter(|i| far[*i] < 4.0).map(|i| 1u8 << i).sum::<u8>();
             if e != 0 {
                 // corners reach further
-                let k = 18.0;
-                e |= near(mx, d.x, k) as u8 | (near(my, d.y, k) as u8) << 1;
-                if e & 1 == 0 {
-                    e |= (near(mx, d.right(), k) as u8) << 2
-                }
-                if e & 2 == 0 {
-                    e |= (near(my, d.bottom(), k) as u8) << 3
+                for i in 0..4 {
+                    if far[i] < 18.0 && far[i] <= far[(i + 2) % 4] {
+                        e |= 1 << i;
+                    }
                 }
                 return Hit::Edge(e);
             }
@@ -716,7 +713,7 @@ impl Dock {
         }
         let b = self.body(cx);
         if b.has(mx, my) {
-            let (hw, hh) = (cx.cfg.icon / 2.0 + 7.0, self.cell(cx).1 / 2.0 - 1.0);
+            let (hw, hh) = (cx.cfg.icon / 2.0 + 2.0, self.cell(cx).1 / 2.0 - (cx.cfg.gap / 2.0 - 2.0).max(0.0));
             let (x, y) = (mx - b.x, my - b.y + self.scroll.x);
             for k in self.view(cx) {
                 let i = &self.its[&k];
@@ -754,14 +751,7 @@ impl Dock {
         (self.mx, self.my) = (mx, my);
         if !self.track {
             self.track = true;
-            unsafe {
-                let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: self.surf.h,
-                    dwHoverTime: 0,
-                });
-            }
+            crate::track(self.surf.h);
         }
         if fresh {
             self.drag(cx);
@@ -973,7 +963,7 @@ impl Dock {
                 } else {
                     e.press(mx, &cx.g)
                 }
-                unsafe { SetCapture(self.surf.h) };
+                crate::hold(self.surf.h);
                 return;
             }
             self.finish(cx, true);
@@ -1007,7 +997,7 @@ impl Dock {
             _ if free => hand,
             _ => return,
         };
-        unsafe { SetCapture(self.surf.h) };
+        crate::hold(self.surf.h);
     }
 
     pub fn up(&mut self, cx: &mut Cx) {
@@ -1065,7 +1055,11 @@ impl Dock {
         let e = Entry::new;
         let mut m = vec![];
         match self.hot.clone() {
-            Hit::Out => return m,
+            Hit::Out => {
+                let p = crate::mouse();
+                desk::desk_menu(p.x, p.y);
+                return m;
+            }
             Hit::Item(k) => {
                 let sys = k.starts_with("::");
                 m.push(e("Open", "\u{E8E5}", Cmd::Open(k.clone(), false)));
@@ -1261,6 +1255,7 @@ impl Dock {
         mv |= self.tip.step(dt, 20.0) | self.tip_at.0.step(dt, 24.0) | self.tip_at.1.step(dt, 24.0) | self.tip_at.2.step(dt, 24.0);
         mv |= self.edit.is_some();
 
+        self.shade = cx.cfg.shadow > 0.0;
         self.region(mv);
         self.paint(cx, dt);
         if self.vis.to == 0.0 && self.vis.rest() {
@@ -1273,9 +1268,9 @@ impl Dock {
 
     // the window covers the whole desktop, but only this part of it is there for the mouse
     fn region(&mut self, mv: bool) {
-        let mut a = self.rect().grow(if mv { SHADOW } else { 8.0 });
+        let mut a = self.rect().grow(if mv || self.shade { SHADOW } else { 9.0 });
         if self.tip.x > 0.01 || self.tip.to > 0.0 {
-            a = a.join(&self.tip_box().grow(if mv { SHADOW } else { 2.0 }));
+            a = a.join(&self.tip_box().grow(SHADOW));
         }
         let (o, wide) = self.rgn;
         let ok = if mv { wide && o.x <= a.x && o.y <= a.y && o.right() >= a.right() && o.bottom() >= a.bottom() } else { !wide && o == a };

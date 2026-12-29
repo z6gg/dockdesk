@@ -25,10 +25,7 @@ pub struct Win {
 
 impl Win {
     pub fn new(cx: &Cx, kind: isize, title: &'static str, w: f32, h: f32) -> Result<Self> {
-        let mut p = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut p);
-        }
+        let p = crate::mouse();
         let (px, py) = (p.x as f32, p.y as f32);
         let (s, a) = (crate::dock::dpi(px, py), crate::dock::work(px, py));
         let (w, h) = (((w * s) as i32).min(a.right - a.left - 20), ((h * s) as i32).min(a.bottom - a.top - 20));
@@ -48,11 +45,7 @@ impl Win {
     }
 
     pub fn show(&self) {
-        unsafe {
-            let h = self.surf.h;
-            let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
-            let _ = SetForegroundWindow(h);
-        }
+        crate::show(self.surf.h, true);
     }
 
     pub fn event(&mut self, g: &Gfx, m: u32, w: usize, l: isize) {
@@ -61,21 +54,14 @@ impl Win {
             (u.mx, u.my) = ((l & 0xffff) as i16 as f32 / self.s, (l >> 16 & 0xffff) as i16 as f32 / self.s);
             if !self.track {
                 self.track = true;
-                unsafe {
-                    let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
-                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: self.surf.h,
-                        dwHoverTime: 0,
-                    });
-                }
+                crate::track(self.surf.h);
             }
         }
         match m {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 (u.down, u.hit) = (true, true);
                 u.dbl = m == WM_LBUTTONDBLCLK;
-                unsafe { SetCapture(self.surf.h) };
+                crate::hold(self.surf.h);
             }
             WM_LBUTTONUP => {
                 (u.down, u.rel) = (false, true);

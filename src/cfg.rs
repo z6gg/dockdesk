@@ -126,7 +126,7 @@ impl Default for Cfg {
             single: true,
             icon: 48.0,
             gap: 18.0,
-            pad: 8.0,
+            pad: 10.0,
             radius: 22.0,
             shadow: 0.35,
             sizing: true,
@@ -152,7 +152,7 @@ impl Default for Cfg {
 }
 
 pub fn dir() -> PathBuf {
-    let d = PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Nook");
+    let d = std::env::var("NOOK_DIR").map_or_else(|_| PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Nook"), PathBuf::from);
     let _ = std::fs::create_dir_all(&d);
     d
 }
