@@ -20,11 +20,55 @@ pub struct Pal {
     pub red: C,
 }
 
-pub fn pal(c: &Cfg, behind: f32, min: f32) -> Pal {
+// how light the background ends up
+pub fn shine(c: &Cfg, behind: f32, min: f32) -> f32 {
     let k = c.look();
-    let o = k.opacity.max(min);
-    let l = mix((behind * k.bright).min(1.0), lum(k.color), o);
-    let light = l > 0.58;
+    mix((behind * k.bright).min(1.0), lum(k.color), k.opacity.max(min))
+}
+
+// text goes dark over something light and the other way around, gliding between the two
+#[derive(Default)]
+pub struct Ink {
+    k: Sp,
+    on: bool,
+}
+
+impl Ink {
+    pub fn pal(&mut self, c: &Cfg, behind: f32, min: f32, dt: f32) -> (Pal, bool) {
+        let l = shine(c, behind, min);
+        // not back and forth around the middle
+        self.k.to = (l > if self.k.to > 0.5 { 0.5 } else { 0.56 }) as u8 as f32;
+        if !self.on {
+            self.on = true;
+            self.k.set(self.k.to);
+        }
+        let mv = self.k.step(dt, 16.0);
+        let k = self.k.x.clamp(0.0, 1.0);
+        let p = match k {
+            0.0 => one(c, l, false),
+            1.0 => one(c, l, true),
+            _ => {
+                let (a, b) = (one(c, l, false), one(c, l, true));
+                let m = |a: C, b: C| [0, 1, 2, 3].map(|i| mix(a[i], b[i], k));
+                Pal {
+                    text: m(a.text, b.text),
+                    sub: m(a.sub, b.sub),
+                    faint: m(a.faint, b.faint),
+                    line: m(a.line, b.line),
+                    hover: m(a.hover, b.hover),
+                    sel: m(a.sel, b.sel),
+                    acc: m(a.acc, b.acc),
+                    on_acc: m(a.on_acc, b.on_acc),
+                    field: m(a.field, b.field),
+                    red: m(a.red, b.red),
+                }
+            }
+        };
+        (p, mv)
+    }
+}
+
+fn one(c: &Cfg, l: f32, light: bool) -> Pal {
     let (ink, n) = if light { (0x16161a, 0.0) } else { (0xf6f6f8, 1.0) };
     let v = |a: f32| [n, n, n, a];
     let ac = if c.acc_win { crate::desk::accent() } else { c.acc };
@@ -46,8 +90,8 @@ pub fn pal(c: &Cfg, behind: f32, min: f32) -> Pal {
     };
     Pal {
         text: hex(ink, 1.0),
-        sub: hex(ink, 0.62),
-        faint: hex(ink, 0.4),
+        sub: hex(ink, 0.66),
+        faint: hex(ink, 0.42),
         line: v(0.09),
         hover: v(0.08),
         sel: if c.acc_on { alpha(acc, 0.28) } else { v(0.14) },
@@ -62,7 +106,7 @@ pub fn pal(c: &Cfg, behind: f32, min: f32) -> Pal {
 
 struct Ch {
     c: char,
-    x: Sp,
+    x: f32,
     a: Sp,
 }
 
@@ -97,7 +141,7 @@ pub fn held(vk: u16) -> bool {
 
 impl Edit {
     pub fn new(t: &str, size: f32, wt: u16, all: bool) -> Self {
-        let t: Vec<Ch> = t.chars().map(|c| Ch { c, x: Sp::default(), a: Sp::at(1.0) }).collect();
+        let t: Vec<Ch> = t.chars().map(|c| Ch { c, x: 0.0, a: Sp::at(1.0) }).collect();
         let n = t.len();
         Self {
             t,
@@ -135,8 +179,7 @@ impl Edit {
             if self.t.len() >= 120 {
                 break;
             }
-            let x = if self.fresh { 0.0 } else { self.caret.to };
-            self.t.insert(self.at, Ch { c, x: Sp::at(x), a: Sp { x: 0.0, v: 0.0, to: 1.0 } });
+            self.t.insert(self.at, Ch { c, x: 0.0, a: Sp { x: 0.0, v: 0.0, to: 1.0 } });
             self.at += 1;
         }
         self.from = self.at;
@@ -259,24 +302,20 @@ impl Edit {
         self.lo.to = stops[lo];
         self.hi.to = stops[hi];
         for (c, x) in self.t.iter_mut().zip(&stops) {
-            c.x.to = *x;
+            c.x = *x;
         }
         if self.fresh {
-            for c in self.t.iter_mut() {
-                c.x.set(c.x.to);
-            }
             for s in [&mut self.caret, &mut self.lo, &mut self.hi, &mut self.org] {
                 s.set(s.to);
             }
             self.fresh = false;
         }
         for s in [&mut self.caret, &mut self.lo, &mut self.hi] {
-            s.step(dt, 38.0);
+            s.step(dt, 60.0);
         }
-        self.org.step(dt, 30.0);
+        self.org.step(dt, 60.0);
         for c in self.t.iter_mut().chain(self.gone.iter_mut()) {
-            c.x.step(dt, 34.0);
-            c.a.step(dt, 26.0);
+            c.a.step(dt, 48.0);
         }
         self.gone.retain(|c| c.a.x > 0.02);
         self.blink += dt;
@@ -294,7 +333,7 @@ impl Edit {
         } else {
             for c in self.t.iter().chain(self.gone.iter()) {
                 let k = c.a.x;
-                g.text(c.c.encode_utf8(&mut [0; 4]), r(o + c.x.x, a.y + (1.0 - k) * 5.0, 60.0, a.h), self.size, self.wt, alpha(p.text, k), Al::L);
+                g.text(c.c.encode_utf8(&mut [0; 4]), r(o + c.x, a.y, 60.0, a.h), self.size, self.wt, alpha(p.text, k), Al::L);
             }
         }
         // a soft blink: on for a while, then it breathes
@@ -371,8 +410,8 @@ impl Ui {
         self.chars.clear();
     }
 
-    pub fn toggle(&mut self, g: &Gfx, p: &Pal, key: u64, a: R, on: &mut bool) -> bool {
-        let c = self.click(key, a);
+    pub fn toggle(&mut self, g: &Gfx, p: &Pal, key: u64, a: R, on: &mut bool, can: bool) -> bool {
+        let c = can && self.click(key, a);
         if c {
             *on = !*on;
         }
@@ -380,12 +419,13 @@ impl Ui {
         let press = self.act == key;
         let q = self.ease(key ^ 1, press as u8 as f32, 30.0);
         let s = r(a.right() - 40.0, a.y + (a.h - 22.0) / 2.0, 40.0, 22.0);
-        g.fill(s, 11.0, alpha(p.sel, 1.0 - t));
-        g.fill(s, 11.0, alpha(p.acc, t));
+        let e = self.ease(key ^ 2, if can { 1.0 } else { 0.35 }, 24.0);
+        g.fill(s, 11.0, alpha(p.sel, (1.0 - t) * e));
+        g.fill(s, 11.0, alpha(p.acc, t * e));
         let w = 14.0 + q * 4.0;
         let x = mix(s.x + 4.0, s.right() - 4.0 - w, t);
         let k = [0, 1, 2, 3].map(|i| mix(p.text[i], p.on_acc[i], t));
-        g.fill(r(x, s.y + 4.0, w, 14.0), 7.0, k);
+        g.fill(r(x, s.y + 4.0, w, 14.0), 7.0, alpha(k, e));
         c
     }
 
@@ -595,7 +635,7 @@ impl Ui {
     }
 }
 
-fn hsv(c: u32) -> (f32, f32, f32) {
+pub fn hsv(c: u32) -> (f32, f32, f32) {
     let [r, g, b, _] = hex(c, 1.0);
     let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
     let d = hi - lo;
@@ -611,7 +651,7 @@ fn hsv(c: u32) -> (f32, f32, f32) {
     (h / 6.0, if hi == 0.0 { 0.0 } else { d / hi }, hi)
 }
 
-fn unhsv(h: f32, s: f32, v: f32) -> u32 {
+pub fn unhsv(h: f32, s: f32, v: f32) -> u32 {
     let f = |n: f32| {
         let k = (n + h * 6.0).rem_euclid(6.0);
         ((v - v * s * k.min(4.0 - k).clamp(0.0, 1.0)) * 255.0).round() as u32

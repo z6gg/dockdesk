@@ -6,7 +6,8 @@ cbuffer P : register(b0) {
     float4 g;  // refraction px, edge depth px, dispersion, highlight
     float4 l;  // light direction, frost, tint
     float4 s;  // saturation, brightness, shadow, shadow size px
-    float4 z;  // border, pixels per dip
+    float4 z;  // outline, pixels per dip, its width, 1 for a color of its own
+    float4 o;  // that color
 };
 Texture2D soft : register(t0);
 SamplerState sm : register(s0);
@@ -44,7 +45,7 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
     if (cov <= 0) return float4(0, 0, 0, sh * m.z);
 
     float n = hash(sp.xy) - .5, a = 1;
-    float3 o;
+    float3 o1;
     float2 e = float2(.5, 0);
     float2 nr = float2(sd(p + e.xy, h, k) - sd(p - e.xy, h, k), sd(p + e.yx, h, k) - sd(p - e.yx, h, k));
     nr = nr / max(length(nr), 1e-4);
@@ -57,33 +58,37 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
             float bend = 1 - sqrt(saturate(1 - t * t));
             float2 j = float2(n, hash(sp.yx + 17.3) - .5) * l.z * 26 * u;
             float2 off = -nr * bend * g.x * 2.2 + j;
-            o = float3(look(sp.xy + off * (1 - g.z * .5)).r, look(sp.xy + off).g, look(sp.xy + off * (1 + g.z * .5)).b);
-        } else o = look(sp.xy);
-        float y = dot(o, float3(.2126, .7152, .0722));
-        o = saturate(lerp(y.xxx, o, s.x) * s.y);
-        if (lens) o *= lerp(1, c.rgb / max(max(c.r, max(c.g, c.b)), .05), l.w);
-        o = lerp(o, c.rgb, c.a);
+            o1 = float3(look(sp.xy + off * (1 - g.z * .5)).r, look(sp.xy + off).g, look(sp.xy + off * (1 + g.z * .5)).b);
+        } else o1 = look(sp.xy);
+        float y = dot(o1, float3(.2126, .7152, .0722));
+        o1 = saturate(lerp(y.xxx, o1, s.x) * s.y);
+        if (lens) o1 *= lerp(1, c.rgb / max(max(c.r, max(c.g, c.b)), .05), l.w);
+        o1 = lerp(o1, c.rgb, c.a);
     } else {
         // the system's live blur shows through from behind the window
         a = lens ? saturate(c.a + l.w * .3) : c.a;
-        o = c.rgb;
+        o1 = c.rgb;
     }
 
     float hl = 0;
     if (lens) {
-        o = lerp(o, 1, l.z * .08);
+        o1 = lerp(o1, 1, l.z * .08);
         float f = dot(nr, l.xy);
         float rim = smoothstep(-2.4 * u, -.7 * u, d);
         hl = rim * g.w * (.12 + .8 * pow(abs(f), 3)) + pow(t, 4) * g.w * (.03 + .16 * saturate(f));
-        o *= 1 - pow(t, 3) * .14 * saturate(-f);
+        o1 *= 1 - pow(t, 3) * .14 * saturate(-f);
     } else {
-        if (m.y > .5) o += n * .03;
-        float dark = step(dot(c.rgb, float3(.3, .59, .11)), .55);
-        hl = smoothstep(-1.4 * u, -.6 * u, d) * z.x * (dark > .5 ? .28 : -.22);
+        if (m.y > .5) o1 += n * .03;
     }
-    o += n / 255;
-    float3 q = saturate(o) * a;
+    float edge = smoothstep(-(z.z + .4) * u, -(z.z - .4) * u, d) * z.x;
+    if (z.w < .5) hl += edge * (dot(c.rgb, float3(.3, .59, .11)) < .55 ? .28 : -.22);
+    o1 += n / 255;
+    float3 q = saturate(o1) * a;
     q = hl >= 0 ? q + (1 - q) * saturate(hl) : q * (1 + hl);
     a = saturate(a + abs(hl) * (1 - a));
+    if (z.w > .5) {
+        q = lerp(q, o.rgb, edge);
+        a = lerp(a, 1, edge);
+    }
     return float4(q * cov, a * cov + sh * (1 - cov)) * m.z;
 }

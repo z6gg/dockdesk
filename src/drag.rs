@@ -1,6 +1,6 @@
 // files dragged onto the dock and out of it; the shell does the copying, moving and opening
 use crate::desk;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use windows::core::{implement, Ref, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::{IBindCtx, IDataObject};
@@ -8,7 +8,8 @@ use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::*;
 
-thread_local!(static MINE: Cell<bool> = const { Cell::new(false) });
+// what's being dragged out of one of the docks, and the window of that dock
+thread_local!(static MINE: RefCell<Option<(String, isize)>> = const { RefCell::new(None) });
 
 #[implement(IDropTarget)]
 struct Drop {
@@ -42,9 +43,20 @@ fn target(h: HWND, key: Option<&str>) -> Option<IDropTarget> {
     }
 }
 
+// over a dock with one of our own icons: another dock takes it over, its own dock wants nothing
+fn mine(h: HWND, fx: *mut DROPEFFECT) -> bool {
+    MINE.with(|m| match &*m.borrow() {
+        Some((_, from)) => {
+            unsafe { *fx = if *from == h.0 as isize { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
+            true
+        }
+        _ => false,
+    })
+}
+
 impl Drop_Impl {
     fn aim(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, fx: *mut DROPEFFECT, first: bool) {
-        let key = crate::with(|cx, d| {
+        let key = crate::with(self.h, |cx, d| {
             let k = d.under(cx, pt.x, pt.y);
             d.drop = k.clone();
             k
@@ -79,15 +91,14 @@ impl Drop_Impl {
     }
     fn end(&self) {
         *self.data.borrow_mut() = None;
-        crate::with(|_, d| d.drop = None);
+        crate::with(self.h, |_, d| d.drop = None);
         crate::wake();
     }
 }
 
 impl IDropTarget_Impl for Drop_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, fx: *mut DROPEFFECT) -> Result<()> {
-        if MINE.get() {
-            unsafe { *fx = DROPEFFECT_NONE };
+        if mine(self.h, fx) {
             return Ok(());
         }
         *self.data.borrow_mut() = data.cloned();
@@ -95,8 +106,7 @@ impl IDropTarget_Impl for Drop_Impl {
         Ok(())
     }
     fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, fx: *mut DROPEFFECT) -> Result<()> {
-        if MINE.get() {
-            unsafe { *fx = DROPEFFECT_NONE };
+        if mine(self.h, fx) {
             return Ok(());
         }
         self.aim(keys, pt, fx, false);
@@ -109,8 +119,12 @@ impl IDropTarget_Impl for Drop_Impl {
         Ok(())
     }
     fn Drop(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, fx: *mut DROPEFFECT) -> Result<()> {
-        if MINE.get() {
-            unsafe { *fx = DROPEFFECT_NONE };
+        if mine(self.h, fx) {
+            let key = MINE.with(|m| m.borrow().clone()).filter(|m| m.1 != self.h.0 as isize);
+            if let Some((k, _)) = key {
+                crate::with(self.h, |cx, _| cx.out.push(crate::Cmd::Land(k, self.h.0 as isize, pt.x, pt.y)));
+                crate::wake();
+            }
             return Ok(());
         }
         let to = self.to.borrow_mut().take();
@@ -127,10 +141,12 @@ impl IDropTarget_Impl for Drop_Impl {
 
 pub fn out(h: HWND, key: &str) {
     unsafe {
-        let Ok(d) = desk::item(key).and_then(|i| i.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject)) else { return };
-        MINE.set(true);
+        let Ok(d) = desk::item(key).and_then(|i| i.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject)) else {
+            return;
+        };
+        MINE.set(Some((key.into(), h.0 as isize)));
         let _ = SHDoDragDrop(Some(h), &d, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
-        MINE.set(false);
+        MINE.set(None);
         crate::post(crate::WM_DROP, 0, 0);
     }
 }

@@ -15,7 +15,7 @@ jobs:
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
-          name: nook
+          name: dockdesk
           path: |
-            target/release/nook.exe
+            target/release/dockdesk.exe
             Cargo.lock

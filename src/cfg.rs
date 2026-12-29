@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
 
 pub const SOLID: usize = 0;
@@ -14,6 +15,11 @@ pub struct Look {
     pub sat: f32,
     pub bright: f32,
     pub border: f32,
+    // the outline: there or not, how wide, and in a color of its own
+    pub line: bool,
+    pub line_w: f32,
+    pub line_own: bool,
+    pub line_c: u32,
     // the rest is only for glass
     pub tint: f32,
     pub frost: f32,
@@ -38,6 +44,10 @@ pub fn look(mode: usize) -> Look {
         sat: 1.0,
         bright: 1.0,
         border: 0.35,
+        line: true,
+        line_w: 1.0,
+        line_own: false,
+        line_c: 0xffffff,
         tint: 0.0,
         frost: 0.0,
         refract: 0.0,
@@ -48,7 +58,7 @@ pub fn look(mode: usize) -> Look {
     };
     match mode {
         ACRYLIC => Look { opacity: 0.6, blur: 40.0, sat: 1.35, ..l },
-        GLASS => Look { opacity: 0.16, blur: 5.0, sat: 1.25, bright: 1.04, tint: 0.12, frost: 0.08, refract: 34.0, disp: 0.18, spec: 0.75, ..l },
+        GLASS => Look { opacity: 0.16, blur: 5.0, sat: 1.25, bright: 1.04, line: false, tint: 0.12, frost: 0.08, refract: 34.0, disp: 0.18, spec: 0.75, ..l },
         _ => l,
     }
 }
@@ -60,24 +70,133 @@ pub struct Tab {
     pub items: Vec<String>,
 }
 
+// icons kept together behind one; in a tab it's listed as "group:id"
+#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[serde(default)]
+pub struct Group {
+    pub id: u32,
+    pub name: String,
+    pub items: Vec<String>,
+}
+
+pub fn gid(key: &str) -> Option<u32> {
+    key.strip_prefix("group:")?.parse().ok()
+}
+
+// what belongs to one dock
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
-pub struct Cfg {
-    // where the dock is, in pixels of the whole desktop; None until it was placed once
+pub struct Dk {
+    // where it is, in pixels of the whole desktop; None until it was placed once
     pub pos: Option<(f32, f32)>,
     // how much it shows, in icons, so another icon size keeps the rows and columns
     pub cols: f32,
     pub rows: f32,
     // edges it's stuck to: 1 left, 2 top, 4 right, 8 bottom
     pub stick: u8,
-    pub order: Vec<String>,
     pub tabs: Vec<Tab>,
     pub tab: usize,
-
+    pub groups: Vec<Group>,
     pub title: String,
     pub title_on: bool,
     pub tabs_on: bool,
+    pub tabs_hide: bool,
+    pub fit: bool,
+}
+
+impl Default for Dk {
+    fn default() -> Self {
+        Self {
+            pos: None,
+            cols: 0.0,
+            rows: 0.0,
+            stick: 0,
+            tabs: vec![Tab { name: "Main".into(), items: vec![] }],
+            tab: 0,
+            groups: vec![],
+            title: "Desktop".into(),
+            title_on: false,
+            tabs_on: false,
+            tabs_hide: false,
+            fit: false,
+        }
+    }
+}
+
+impl Dk {
+    pub fn group(&self, key: &str) -> Option<&Group> {
+        let i = gid(key)?;
+        self.groups.iter().find(|g| g.id == i)
+    }
+    pub fn group_mut(&mut self, key: &str) -> Option<&mut Group> {
+        let i = gid(key)?;
+        self.groups.iter_mut().find(|g| g.id == i)
+    }
+    // the group an icon is in
+    pub fn home(&self, key: &str) -> Option<String> {
+        self.groups.iter().find(|g| g.items.iter().any(|k| k == key)).map(|g| format!("group:{}", g.id))
+    }
+    pub fn has(&self, key: &str) -> bool {
+        self.tabs.iter().any(|t| t.items.iter().any(|k| k == key)) || self.home(key).is_some()
+    }
+    // every list an icon can be in
+    pub fn lists(&mut self) -> impl Iterator<Item = &mut Vec<String>> {
+        self.tabs.iter_mut().map(|t| &mut t.items).chain(self.groups.iter_mut().map(|g| &mut g.items))
+    }
+    pub fn drop(&mut self, key: &str) {
+        self.lists().for_each(|l| l.retain(|k| k != key));
+    }
+    // a group with one icon left is just that icon again
+    pub fn tidy(&mut self) {
+        while let Some(i) = self.groups.iter().position(|g| g.items.len() < 2) {
+            let g = self.groups.remove(i);
+            let key = format!("group:{}", g.id);
+            for t in &mut self.tabs {
+                if let Some(at) = t.items.iter().position(|k| *k == key) {
+                    t.items.splice(at..at + 1, g.items.clone());
+                }
+            }
+        }
+    }
+    // puts it before or after another one, wherever that is
+    pub fn beside(&mut self, key: &str, there: &str, after: bool) {
+        self.tabs.iter_mut().for_each(|t| t.items.retain(|k| k != key));
+        for t in &mut self.tabs {
+            if let Some(i) = t.items.iter().position(|k| k == there) {
+                t.items.insert(i + after as usize, key.into());
+                return;
+            }
+        }
+        let t = self.tab.min(self.tabs.len() - 1);
+        self.tabs[t].items.push(key.into());
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[serde(default)]
+pub struct Prof {
+    pub name: String,
+    pub set: Value,
+}
+
+// what a profile keeps
+const STYLE: [&str; 13] = ["icon", "gap", "pad", "radius", "shadow", "margin", "labels", "mode", "looks", "acc_on", "acc_win", "acc", "kind"];
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Cfg {
+    // the dock in use right now; its place in the list holds nothing meanwhile
+    #[serde(skip)]
+    pub d: Dk,
+    #[serde(skip)]
+    pub at: usize,
+    pub docks: Vec<Dk>,
+    pub profs: Vec<Prof>,
+
     pub labels: bool,
+    // sideways scrolling: always, or with just one row
+    pub side: bool,
+    pub side_one: bool,
     pub tips: bool,
     pub single: bool,
     pub icon: f32,
@@ -103,6 +222,8 @@ pub struct Cfg {
     pub key_vk: u32,
     pub auto: bool,
     pub intro: bool,
+    // which animation it comes in with
+    pub kind: usize,
     pub delay: f32,
     pub speed: f32,
     pub own_tasks: bool,
@@ -111,17 +232,13 @@ pub struct Cfg {
 impl Default for Cfg {
     fn default() -> Self {
         Self {
-            pos: None,
-            cols: 0.0,
-            rows: 0.0,
-            stick: 0,
-            order: vec![],
-            tabs: vec![Tab { name: "Main".into(), items: vec![] }],
-            tab: 0,
-            title: "Desktop".into(),
-            title_on: false,
-            tabs_on: false,
+            d: Dk::default(),
+            at: 0,
+            docks: vec![Dk::default()],
+            profs: vec![],
             labels: false,
+            side: false,
+            side_one: true,
             tips: true,
             single: true,
             icon: 48.0,
@@ -144,6 +261,7 @@ impl Default for Cfg {
             key_vk: 0,
             auto: true,
             intro: true,
+            kind: 0,
             delay: 3.0,
             speed: 1.0,
             own_tasks: true,
@@ -152,34 +270,112 @@ impl Default for Cfg {
 }
 
 pub fn dir() -> PathBuf {
-    let d = std::env::var("NOOK_DIR").map_or_else(|_| PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Nook"), PathBuf::from);
-    let _ = std::fs::create_dir_all(&d);
+    let up = PathBuf::from(std::env::var("APPDATA").unwrap_or_default());
+    let d = std::env::var("DOCKDESK_DIR").map_or_else(|_| up.join("DockDesk"), PathBuf::from);
+    if !d.exists() {
+        let _ = std::fs::create_dir_all(&d);
+        // it was called Nook before
+        if !crate::quiet() {
+            let _ = std::fs::copy(up.join("Nook").join("config.json"), d.join("config.json"));
+        }
+    }
     d
+}
+
+// from the time there was one dock, with a second order for when tabs were off
+fn older(v: &Value) -> Option<(Dk, bool)> {
+    if v.get("docks").is_some() || v.get("tabs").is_none() {
+        return None;
+    }
+    let mut d: Dk = serde_json::from_value(v.clone()).ok()?;
+    if !d.tabs_on {
+        let order: Vec<String> = v.get("order").and_then(|o| serde_json::from_value(o.clone()).ok()).unwrap_or_default();
+        for t in &mut d.tabs {
+            t.items.sort_by_key(|k| order.iter().position(|o| o == k).unwrap_or(usize::MAX));
+        }
+    }
+    Some((d, true))
 }
 
 impl Cfg {
     pub fn load() -> Self {
         let p = dir().join("config.json");
-        let mut c: Self = match std::fs::read(&p) {
-            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| {
+        let v: Option<Value> = std::fs::read(&p).ok().and_then(|b| {
+            serde_json::from_slice(&b)
                 // keep a broken file around instead of writing over it
-                let _ = std::fs::copy(&p, dir().join("config.broken.json"));
-                Self::default()
-            }),
-            _ => Self::default(),
-        };
-        if c.tabs.is_empty() {
-            c.tabs = Self::default().tabs;
+                .map_err(|_| std::fs::copy(&p, dir().join("config.broken.json")))
+                .ok()
+        });
+        let mut c: Self = v.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        if let Some((d, _)) = v.as_ref().and_then(older) {
+            c.docks = vec![d];
+            c.looks[GLASS].line = false;
         }
-        c.tab = c.tab.min(c.tabs.len() - 1);
+        if c.docks.is_empty() {
+            c.docks.push(Dk::default());
+        }
+        for d in &mut c.docks {
+            if d.tabs.is_empty() {
+                d.tabs = Dk::default().tabs;
+            }
+            d.tab = d.tab.min(d.tabs.len() - 1);
+        }
         c.mode = c.mode.min(2);
+        c.at = 0;
+        c.d = std::mem::take(&mut c.docks[0]);
         c
     }
+    // makes another dock the one that's read and changed
+    pub fn turn(&mut self, i: usize) {
+        if i != self.at && i < self.docks.len() {
+            std::mem::swap(&mut self.d, &mut self.docks[self.at]);
+            std::mem::swap(&mut self.d, &mut self.docks[i]);
+            self.at = i;
+        }
+    }
+    pub fn dock(&self, i: usize) -> &Dk {
+        if i == self.at {
+            &self.d
+        } else {
+            &self.docks[i]
+        }
+    }
     pub fn save(&self) {
+        let mut c = self.clone();
+        c.docks[self.at] = self.d.clone();
         let (p, t) = (dir().join("config.json"), dir().join("config.tmp"));
-        if std::fs::write(&t, serde_json::to_vec_pretty(self).unwrap()).is_ok() {
+        if std::fs::write(&t, serde_json::to_vec_pretty(&c).unwrap()).is_ok() {
             let _ = std::fs::rename(t, p);
         }
+    }
+    pub fn style(&self) -> Value {
+        let v = serde_json::to_value(self).unwrap_or_default();
+        Value::Object(STYLE.iter().filter_map(|k| Some((k.to_string(), v.get(*k)?.clone()))).collect())
+    }
+    pub fn wear(&mut self, set: &Value) {
+        let mut v = serde_json::to_value(&*self).unwrap_or_default();
+        for (k, x) in set.as_object().into_iter().flatten().filter(|x| STYLE.contains(&x.0.as_str())) {
+            v[k] = x.clone();
+        }
+        if let Ok(mut n) = serde_json::from_value::<Self>(v) {
+            (n.d, n.docks, n.at) = (std::mem::take(&mut self.d), std::mem::take(&mut self.docks), self.at);
+            n.mode = n.mode.min(2);
+            *self = n;
+        }
+    }
+    pub fn wears(&self, set: &Value) -> bool {
+        let mut c = Self { d: Dk::default(), docks: vec![], profs: vec![], ..self.clone() };
+        c.wear(set);
+        c.style() == self.style()
+    }
+    // the look with the secondary color on its outline
+    pub fn dressed(&self) -> Look {
+        let mut k = self.look().clone();
+        if self.acc_on && !k.line_own {
+            (k.line_own, k.line_c) = (true, if self.acc_win { crate::desk::accent() } else { self.acc });
+            k.border = (k.border * 1.7).min(1.0);
+        }
+        k
     }
     pub fn look(&self) -> &Look {
         &self.looks[self.mode]

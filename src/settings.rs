@@ -1,6 +1,7 @@
 use crate::anim::mix;
 use crate::cfg::*;
 use crate::desk;
+use crate::dock::INTROS;
 use crate::gfx::*;
 use crate::ui::*;
 use crate::win::Win;
@@ -8,19 +9,22 @@ use crate::{Cmd, Cx};
 use windows::core::Result;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-const PAGES: [(&str, &str); 6] =
-    [("Dock", "\u{E8A9}"), ("Size and place", "\u{E9A6}"), ("Background", "\u{E790}"), ("Color", "\u{E771}"), ("Startup", "\u{E7E8}"), ("Tasks and files", "\u{E9D9}")];
+const PAGES: [(&str, &str); 5] = [("Dock", "\u{E8A9}"), ("Size and place", "\u{E9A6}"), ("Appearance", "\u{E790}"), ("Profiles", "\u{E748}"), ("System", "\u{E770}")];
 
 pub struct Settings {
     pub win: Win,
+    // the dock whose own settings are shown
+    pub dock: usize,
     page: usize,
     turn: f32,
     scroll: f32,
     tall: f32,
-    wheel: bool,
+    // the color wheel that's open
+    wheel: u64,
     hint: &'static str,
+    find: String,
+    name: String,
     tasks: String,
-    files: String,
 }
 
 // one column of rows: a label on the left, whatever it controls on the right
@@ -32,49 +36,81 @@ struct Col<'a> {
     y: f32,
     w: f32,
     ch: bool,
+    find: &'a str,
+    page: &'static str,
+    // the page's name still has to be written above what was found on it
+    head: bool,
+    any: bool,
+    wheel: u64,
 }
 
 impl Col<'_> {
-    fn head(&mut self, t: &str) {
-        self.g.text(t, r(self.x, self.y, self.w, 40.0), 20.0, 600, self.p.text, Al::L);
-        self.y += 50.0;
+    // rows that aren't what's searched for don't exist; false when it's one of those
+    fn want(&mut self, t: &str, sub: &str) -> bool {
+        if self.find.is_empty() {
+            return true;
+        }
+        let all = format!("{t} {sub} {}", self.page).to_lowercase();
+        if !self.find.to_lowercase().split_whitespace().all(|w| all.contains(w)) {
+            return false;
+        }
+        self.any = true;
+        if std::mem::take(&mut self.head) {
+            self.g.text(self.page, r(self.x, self.y + 8.0, self.w, 24.0), 12.5, 600, self.p.sub, Al::L);
+            self.y += 34.0;
+        }
+        true
     }
-    fn row(&mut self, t: &str, sub: &str) -> R {
+    fn row(&mut self, t: &str, sub: &str) -> Option<R> {
+        self.row_if(t, sub, true)
+    }
+    fn row_if(&mut self, t: &str, sub: &str, can: bool) -> Option<R> {
+        if !self.want(t, sub) {
+            return None;
+        }
+        let e = self.u.ease(id(t) ^ 7, if can { 1.0 } else { 0.4 }, 24.0);
         let h = if sub.is_empty() { 44.0 } else { 56.0 };
         let a = r(self.x, self.y, self.w, h);
         let tw = self.w - 60.0;
         if sub.is_empty() {
-            self.g.text(t, a, 14.0, 400, self.p.text, Al::L);
+            self.g.text(t, a, 14.0, 400, alpha(self.p.text, e), Al::L);
         } else {
-            self.g.text(t, r(a.x, a.y + 9.0, tw, 20.0), 14.0, 400, self.p.text, Al::L);
-            self.g.text(sub, r(a.x, a.y + 29.0, tw, 18.0), 12.0, 400, self.p.sub, Al::L);
+            self.g.text(t, r(a.x, a.y + 9.0, tw, 20.0), 14.0, 400, alpha(self.p.text, e), Al::L);
+            self.g.text(sub, r(a.x, a.y + 29.0, tw, 18.0), 12.0, 400, alpha(self.p.sub, e), Al::L);
         }
         self.y += h;
-        self.g.fill(r(self.x, self.y - 0.5, self.w, 1.0), 0.0, self.p.line);
-        a
+        self.g.fill(r(self.x, self.y - 1.0, self.w, 1.0), 0.0, self.p.line);
+        Some(a)
     }
     fn toggle(&mut self, t: &str, sub: &str, v: &mut bool) -> bool {
-        let a = self.row(t, sub);
-        let c = self.u.toggle(self.g, self.p, id(t), a, v);
+        self.toggle_if(t, sub, v, true)
+    }
+    // greyed out while something else makes it pointless
+    fn toggle_if(&mut self, t: &str, sub: &str, v: &mut bool, can: bool) -> bool {
+        let Some(a) = self.row_if(t, sub, can) else {
+            return false;
+        };
+        let c = self.u.toggle(self.g, self.p, id(t), a, v, can);
         self.ch |= c;
         c
     }
+    #[allow(clippy::too_many_arguments)]
     fn slide(&mut self, t: &str, v: &mut f32, lo: f32, hi: f32, def: f32, step: f32, show: impl Fn(f32) -> String) {
-        let a = self.row(t, "");
-        let w = (a.w * 0.44).clamp(120.0, 300.0);
+        let Some(a) = self.row(t, "") else { return };
+        let w = (a.w * 0.44).clamp(120.0, 300.0).floor();
         self.g.text(&show(*v), r(a.right() - w - 78.0, a.y, 66.0, a.h), 13.0, 400, self.p.sub, Al::R);
         self.ch |= self.u.slider(self.g, self.p, id(t), r(a.right() - w, a.y + 10.0, w, 24.0), v, lo, hi, def, step);
     }
     // a swatch that opens into the wheel
-    fn colour(&mut self, t: &str, v: &mut u32, open: &mut bool) {
-        let a = self.row(t, "");
+    fn colour(&mut self, t: &str, v: &mut u32) {
+        let Some(a) = self.row(t, "") else { return };
         let b = r(a.right() - 40.0, a.y + 10.0, 40.0, 24.0);
         if self.u.click(id(t), a) {
-            *open = !*open;
+            self.wheel = if self.wheel == id(t) { 0 } else { id(t) };
         }
         self.g.fill(b, 8.0, hex(*v, 1.0));
         self.g.stroke(b.grow(-0.5), 8.0, self.p.faint, 1.0);
-        let k = self.u.ease(id(t) ^ 1, *open as u8 as f32, 18.0);
+        let k = self.u.ease(id(t) ^ 1, (self.wheel == id(t)) as u8 as f32, 20.0);
         if k > 0.005 {
             let h = 172.0 * k;
             let z = r(self.x, self.y, self.w, h);
@@ -93,9 +129,58 @@ impl Col<'_> {
         }
     }
     fn button(&mut self, t: &str, sub: &str, name: &str) -> bool {
-        let a = self.row(t, sub);
-        let w = self.g.width(name, 13.0, 600) + 30.0;
-        self.u.button(self.g, self.p, id(name), r(a.right() - w, a.y + (a.h - 30.0) / 2.0, w, 30.0), name, true)
+        let Some(a) = self.row(t, sub) else {
+            return false;
+        };
+        self.push(t, a, a.right(), name).0
+    }
+    // a button that ends at x, and where it begins
+    fn push(&mut self, key: &str, a: R, x: f32, name: &str) -> (bool, f32) {
+        let w = self.g.width(name, 13.0, 600).ceil() + 30.0;
+        let b = r(x - w, a.y + (a.h - 30.0) / 2.0, w, 30.0);
+        (self.u.button(self.g, self.p, id(key) ^ id(name), b, name, true), x - w)
+    }
+    // one of several, on as many lines as it takes
+    fn choose(&mut self, t: &str, names: &[&str], v: &mut usize) -> bool {
+        if !self.want(t, &names.join(" ")) {
+            return false;
+        }
+        self.g.text(t, r(self.x, self.y, self.w, 40.0), 14.0, 400, self.p.text, Al::L);
+        self.y += 40.0;
+        let (mut x, mut ch) = (self.x, false);
+        for (i, n) in names.iter().enumerate() {
+            let w = (self.g.width(n, 13.0, 600).ceil() + 28.0).min(self.w);
+            if x > self.x && x + w > self.x + self.w {
+                x = self.x;
+                self.y += 40.0;
+            }
+            let b = r(x, self.y, w, 34.0);
+            let key = id(t) + 9 + i as u64 * 4;
+            if self.u.click(key, b) && *v != i {
+                *v = i;
+                ch = true;
+            }
+            let o = self.u.over(b) as u8 as f32;
+            let o = self.u.ease(key, o, 30.0);
+            let on = self.u.ease(key ^ 1, (*v == i) as u8 as f32, 26.0);
+            self.g.fill(b, 9.0, alpha(self.p.field, 1.0 - on));
+            self.g.fill(b, 9.0, alpha(self.p.hover, o * (1.0 - on)));
+            self.g.fill(b, 9.0, alpha(self.p.acc, on));
+            let ink = [0, 1, 2, 3].map(|j| mix(self.p.text[j], self.p.on_acc[j], on));
+            self.g.text(n, r(b.x + 8.0, b.y, b.w - 16.0, b.h), 13.0, 600, ink, Al::M);
+            x += w + 8.0;
+        }
+        self.y += 46.0;
+        self.g.fill(r(self.x, self.y - 1.0, self.w, 1.0), 0.0, self.p.line);
+        self.ch |= ch;
+        ch
+    }
+    fn label(&mut self, t: &str) {
+        if self.find.is_empty() {
+            self.y += 16.0;
+            self.g.text(t, r(self.x, self.y, self.w, 24.0), 12.5, 600, self.p.sub, Al::L);
+            self.y += 26.0;
+        }
     }
 }
 
@@ -104,6 +189,27 @@ fn px(v: f32) -> String {
 }
 fn pct(v: f32) -> String {
     format!("{:.0}%", v * 100.0)
+}
+
+// looks to start from
+fn ready() -> Vec<(&'static str, Cfg)> {
+    let d = Cfg { docks: vec![], ..Cfg::default() };
+    let set = |mode: usize, f: &dyn Fn(&mut Cfg, &mut Look)| {
+        let mut c = Cfg { mode, ..d.clone() };
+        let mut l = look(mode);
+        f(&mut c, &mut l);
+        c.looks[mode] = l;
+        c
+    };
+    vec![
+        ("Default", d.clone()),
+        ("Paper", set(SOLID, &|c, l| (l.color, c.shadow, c.radius) = (0xf5f5f7, 0.25, 18.0))),
+        ("Midnight", set(SOLID, &|c, l| (l.color, c.acc_on, c.acc_win, c.acc) = (0x131a2e, true, false, 0x5b8cff))),
+        ("Smoke", set(ACRYLIC, &|_, l| (l.opacity, l.blur) = (0.5, 55.0))),
+        ("Milk", set(ACRYLIC, &|_, l| (l.color, l.opacity, l.blur) = (0xf7f7fa, 0.62, 50.0))),
+        ("Clear glass", set(GLASS, &|c, l| (l.opacity, l.blur, l.refract, c.radius) = (0.08, 3.0, 46.0, 26.0))),
+        ("Frosted glass", set(GLASS, &|_, l| (l.frost, l.blur, l.opacity) = (0.45, 22.0, 0.24))),
+    ]
 }
 
 // a key that works from anywhere, as Windows calls it
@@ -119,49 +225,73 @@ fn key_name(vk: u32) -> String {
 impl Settings {
     pub fn new(cx: &Cx) -> Result<Self> {
         Ok(Self {
-            win: Win::new(cx, crate::SETS, "Settings", 760.0, 560.0)?,
+            win: Win::new(cx, crate::SETS, "Settings", 780.0, 600.0)?,
+            dock: cx.cfg.at,
             page: 0,
             turn: 1.0,
             scroll: 0.0,
             tall: 0.0,
-            wheel: false,
+            wheel: 0,
             hint: "",
+            find: String::new(),
+            name: String::new(),
             tasks: desk::sys_tasks_name(),
-            files: desk::app_name(&desk::folder_cmd(), "File Explorer"),
         })
     }
 
     pub fn frame(&mut self, cx: &mut Cx, dt: f32) -> bool {
         let g = cx.g.clone();
+        self.dock = self.dock.min(cx.cfg.docks.len() - 1);
+        cx.cfg.turn(self.dock);
         let look = cx.cfg.clone();
-        let lum = cx.wall.as_ref().map_or(0.2, |w| w.lum);
         let mut c = cx.cfg.clone();
         let (mut page, mut turn, mut scroll, mut tall, mut wheel, mut hint) = (self.page, self.turn, self.scroll, self.tall, self.wheel, self.hint);
-        let (tasks, files) = (&self.tasks, &self.files);
+        let (mut find, mut name, mut dock) = (std::mem::take(&mut self.find), std::mem::take(&mut self.name), self.dock);
+        let tasks = &self.tasks;
         let mut out = vec![];
         let mut ch = false;
-        let mv = self.win.frame(&g, &look, lum, dt, |u, p, a| {
+        let mv = self.win.frame(&g, &look, dt, |u, p, a| {
             // pages on the left; only their icons when there's little room
             let slim = u.ease(id("slim"), (a.w < 600.0) as u8 as f32, 18.0);
-            let sw = mix(184.0, 56.0, slim);
-            let at = u.ease(id("page"), page as f32, 22.0);
-            g.fill(r(10.0, a.y + 6.0 + at * 40.0, sw - 16.0, 36.0), 9.0, p.sel);
+            let sw = mix(192.0, 56.0, slim);
+            if u.keys.contains(&0x46) && held(0x11) && slim < 0.5 {
+                u.keys.clear();
+                u.focus = id("find");
+                u.edit = Some(Edit::new(&find, 13.5, 400, true));
+            }
+            if slim < 0.5 {
+                let was = find.clone();
+                u.field(&g, p, id("find"), r(10.0, a.y + 6.0, sw - 16.0, 34.0), &mut find, "Search");
+                if was != find {
+                    scroll = 0.0;
+                    u.jump(id("scroll"), 0.0);
+                }
+            }
+            let y0 = a.y + mix(50.0, 6.0, slim);
+            let seek = !find.trim().is_empty();
+            let at = u.ease(id("page"), page as f32, 24.0);
+            let shown = u.ease(id("page on"), !seek as u8 as f32, 26.0);
+            g.fill(r(10.0, y0 + at * 40.0, sw - 16.0, 36.0), 9.0, alpha(p.sel, shown));
             for (i, (n, ic)) in PAGES.iter().enumerate() {
-                let b = r(10.0, a.y + 6.0 + i as f32 * 40.0, sw - 16.0, 36.0);
+                let b = r(10.0, y0 + i as f32 * 40.0, sw - 16.0, 36.0);
                 let key = id("page") + 1 + i as u64;
-                if u.click(key, b) && page != i {
+                if u.click(key, b) && (page != i || seek) {
                     page = i;
                     turn = 0.0;
                     scroll = 0.0;
-                    wheel = false;
+                    wheel = 0;
+                    find.clear();
+                    (u.focus, u.edit) = (0, None);
                     u.jump(id("scroll"), 0.0);
                 }
+                let on = (1.0 - (at - i as f32).abs().min(1.0)) * shown;
                 let o = u.over(b) as u8 as f32;
-                let o = u.ease(key, o, 26.0);
-                g.fill(b, 9.0, alpha(p.hover, o));
-                let on = 1.0 - (at - i as f32).abs().min(1.0);
-                g.glyph(ic, r(b.x + 2.0, b.y, 36.0, b.h), 15.0, alpha(if look.acc_on && on > 0.5 { p.acc } else { p.text }, 0.65 + 0.35 * on));
-                g.text(n, r(b.x + 40.0, b.y, (b.w - 44.0).max(0.0), b.h), 13.5, if on > 0.5 { 600 } else { 400 }, alpha(p.text, (0.7 + 0.3 * on) * (1.0 - slim)), Al::L);
+                let o = u.ease(key, o, 30.0);
+                // never both the highlight and the selection
+                g.fill(b, 9.0, alpha(p.hover, o * (1.0 - on)));
+                let ink = if look.acc_on { [0, 1, 2, 3].map(|j| mix(p.text[j], p.acc[j], on)) } else { p.text };
+                g.glyph(ic, r(b.x + 2.0, b.y, 36.0, b.h), 15.0, alpha(ink, 0.65 + 0.35 * on));
+                g.text(n, r(b.x + 40.0, b.y, (b.w - 44.0).max(0.0), b.h), 13.5, 500, alpha(p.text, (0.72 + 0.28 * on) * (1.0 - slim)), Al::L);
             }
 
             let v = r(sw + 12.0, a.y, a.w - sw - 12.0, a.h);
@@ -171,151 +301,252 @@ impl Settings {
             }
             scroll = scroll.clamp(0.0, most);
             let sy = u.ease(id("scroll"), scroll, 22.0);
-            turn = (turn + dt * 4.0).min(1.0);
+            turn = (turn + dt * 7.0).min(1.0);
             u.moving |= turn < 1.0;
             let e = 1.0 - (1.0 - turn).powi(3);
             u.area = Some(v);
             g.clip(v);
             g.layer(v, e);
-            let top = v.y + 4.0 - sy + (1.0 - e) * 18.0;
-            let mut k = Col { u, g: &g, p, x: v.x + 12.0, y: top, w: (v.w - 36.0).min(620.0), ch: false };
-            k.head(PAGES[page].0);
-            match page {
-                0 => {
-                    k.toggle("Show the name", "Double click it on the dock to change it", &mut c.title_on);
-                    let b = k.row("Name", "");
-                    let w = (b.w * 0.5).min(240.0);
-                    k.ch |= k.u.field(&g, p, id("name"), r(b.right() - w, b.y + 6.0, w, 32.0), &mut c.title, "Desktop");
-                    k.toggle("Tabs", "Below the name. Right click one to manage them", &mut c.tabs_on);
-                    k.toggle("Names under icons", "", &mut c.labels);
-                    k.toggle("Show an icon's name when pointing at it", "", &mut c.tips);
-                    k.toggle("Open with a single click", "", &mut c.single);
-                    let b = k.row("Shortcut for the settings", if hint.is_empty() { "Works from anywhere" } else { hint });
-                    let on = k.u.focus == id("key");
-                    let t = if on {
-                        "Press the keys"
-                    } else if c.key.is_empty() {
-                        "None"
-                    } else {
-                        &c.key
-                    };
-                    let w = g.width(t, 13.0, 600) + 34.0;
-                    let q = r(b.right() - w, b.y + 12.0, w, 32.0);
-                    if k.u.button(&g, p, id("keybtn"), q, t, true) {
-                        k.u.focus = if on { 0 } else { id("key") };
-                        k.u.edit = None;
-                    } else if on && k.u.hit && !k.u.over(q) {
-                        k.u.focus = 0;
-                    }
-                    if on {
-                        g.stroke(q.grow(-0.5), 8.0, p.acc, 1.2);
-                        for vk in std::mem::take(&mut k.u.keys) {
-                            let mods = [(0x11, "Ctrl", MOD_CONTROL.0), (0x12, "Alt", MOD_ALT.0), (0x10, "Shift", MOD_SHIFT.0), (0x5b, "Win", MOD_WIN.0)];
-                            let held: Vec<_> = mods.iter().filter(|m| held(m.0)).collect();
-                            match vk {
-                                0x10..=0x12 | 0x5b | 0x5c => {}
-                                0x1b => k.u.focus = 0,
-                                0x08 | 0x2e if held.is_empty() => {
-                                    (c.key, c.key_mod, c.key_vk) = (String::new(), 0, 0);
-                                    k.u.focus = 0;
-                                    hint = "";
-                                    k.ch = true;
-                                }
-                                _ if held.is_empty() && !(0x70..=0x87).contains(&vk) => hint = "Add Ctrl, Alt, Shift or Win to it",
-                                _ => {
-                                    let mut n: Vec<String> = held.iter().map(|m| m.1.to_string()).collect();
-                                    n.push(key_name(vk));
-                                    (c.key, c.key_mod, c.key_vk) = (n.join(" + "), held.iter().map(|m| m.2).sum(), vk);
-                                    k.u.focus = 0;
-                                    hint = "Backspace removes it";
-                                    k.ch = true;
+            let top = v.y + 4.0 - sy + (1.0 - e) * 12.0;
+            let seek = find.trim().to_string();
+            let mut k = Col { u, g: &g, p, x: v.x + 12.0, y: top, w: (v.w - 36.0).min(620.0).floor(), ch: false, find: &seek, page: "", head: true, any: false, wheel };
+            let list = if seek.is_empty() { page..page + 1 } else { 0..PAGES.len() };
+            if seek.is_empty() {
+                g.text(PAGES[page].0, r(k.x, k.y, k.w, 40.0), 20.0, 600, p.text, Al::L);
+                k.y += 50.0;
+            }
+            for at in list {
+                (k.page, k.head) = (PAGES[at].0, true);
+                match at {
+                    0 => {
+                        let many = c.docks.len() > 1;
+                        if let Some(b) = k.row("Docks", "Each has its own icons, name, tabs, size and place") {
+                            let (hit, x) = k.push("docks", b, b.right(), "New dock");
+                            if hit {
+                                out.push(Cmd::NewDock);
+                            }
+                            if many && k.push("docks", b, x - 8.0, "Remove").0 {
+                                out.push(Cmd::DelDock(dock));
+                            }
+                        }
+                        if many {
+                            let names: Vec<String> = (0..c.docks.len()).map(|i| c.dock(i).title.clone()).collect();
+                            let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+                            let was = k.ch;
+                            k.choose("The one to change here", &names, &mut dock);
+                            k.ch = was;
+                        }
+                        k.toggle("Show the name", "Double click it on the dock to change it", &mut c.d.title_on);
+                        if let Some(b) = k.row("Name", "") {
+                            let w = (b.w * 0.5).min(240.0).floor();
+                            k.ch |= k.u.field(&g, p, id("name"), r(b.right() - w, b.y + 6.0, w, 32.0), &mut c.d.title, "Desktop");
+                        }
+                        k.toggle("Tabs", "Below the name. Right click one to manage them", &mut c.d.tabs_on);
+                        let on = c.d.tabs_on;
+                        k.toggle_if("Only show tabs when pointing at the top", "They slide out when the mouse is at the dock's top edge", &mut c.d.tabs_hide, on);
+                        k.toggle("Names under icons", "", &mut c.labels);
+                        let on = !c.labels;
+                        k.toggle_if("Show an icon's name when pointing at it", if on { "" } else { "The names are already under the icons" }, &mut c.tips, on);
+                        k.toggle("Open with a single click", "", &mut c.single);
+                        if let Some(b) = k.row("Shortcut for the settings", if hint.is_empty() { "Works from anywhere" } else { hint }) {
+                            let on = k.u.focus == id("key");
+                            let t = if on {
+                                "Press the keys"
+                            } else if c.key.is_empty() {
+                                "None"
+                            } else {
+                                &c.key
+                            };
+                            let w = g.width(t, 13.0, 600).ceil() + 34.0;
+                            let q = r(b.right() - w, b.y + 12.0, w, 32.0);
+                            if k.u.button(&g, p, id("keybtn"), q, t, true) {
+                                k.u.focus = if on { 0 } else { id("key") };
+                                k.u.edit = None;
+                            } else if on && k.u.hit && !k.u.over(q) {
+                                k.u.focus = 0;
+                            }
+                            if on {
+                                g.stroke(q.grow(-0.5), 8.0, p.acc, 1.2);
+                                for vk in std::mem::take(&mut k.u.keys) {
+                                    let mods = [(0x11, "Ctrl", MOD_CONTROL.0), (0x12, "Alt", MOD_ALT.0), (0x10, "Shift", MOD_SHIFT.0), (0x5b, "Win", MOD_WIN.0)];
+                                    let held: Vec<_> = mods.iter().filter(|m| held(m.0)).collect();
+                                    match vk {
+                                        0x10..=0x12 | 0x5b | 0x5c => {}
+                                        0x1b => k.u.focus = 0,
+                                        0x08 | 0x2e if held.is_empty() => {
+                                            (c.key, c.key_mod, c.key_vk) = (String::new(), 0, 0);
+                                            k.u.focus = 0;
+                                            hint = "";
+                                            k.ch = true;
+                                        }
+                                        _ if held.is_empty() && !(0x70..=0x87).contains(&vk) => hint = "Add Ctrl, Alt, Shift or Win to it",
+                                        _ => {
+                                            let mut n: Vec<String> = held.iter().map(|m| m.1.to_string()).collect();
+                                            n.push(key_name(vk));
+                                            (c.key, c.key_mod, c.key_vk) = (n.join(" + "), held.iter().map(|m| m.2).sum(), vk);
+                                            k.u.focus = 0;
+                                            hint = "Backspace removes it";
+                                            k.ch = true;
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                1 => {
-                    let d = Cfg::default();
-                    k.slide("Icon size", &mut c.icon, 20.0, 128.0, d.icon, 2.0, px);
-                    k.slide("Space between icons", &mut c.gap, 2.0, 60.0, d.gap, 1.0, px);
-                    k.slide("Space around them", &mut c.pad, 0.0, 40.0, d.pad, 1.0, px);
-                    k.slide("Corner radius", &mut c.radius, 0.0, 60.0, d.radius, 1.0, px);
-                    k.toggle("Resizing", "Drag any edge or corner of the dock", &mut c.sizing);
-                    k.toggle("Snap the size to whole rows and columns", "", &mut c.size_snap);
-                    if k.toggle("Snap to the edges of the screen", "Top, left, right and bottom", &mut c.edge_snap) && !c.edge_snap {
-                        c.stick = 0;
+                    1 => {
+                        let d = Cfg::default();
+                        k.slide("Icon size", &mut c.icon, 20.0, 128.0, d.icon, 2.0, px);
+                        k.slide("Space between icons", &mut c.gap, 2.0, 60.0, d.gap, 1.0, px);
+                        k.slide("Space around them", &mut c.pad, 0.0, 40.0, d.pad, 1.0, px);
+                        k.slide("Corner radius", &mut c.radius, 0.0, 60.0, d.radius, 1.0, px);
+                        k.toggle("Make dock fit all items", "It gets as many rows as its icons need, and never has to scroll", &mut c.d.fit);
+                        k.toggle("Always scroll sideways", "When there are more icons than fit", &mut c.side);
+                        let on = !c.side;
+                        k.toggle_if("Scroll sideways with a single row", "Docks with more rows scroll up and down", &mut c.side_one, on);
+                        k.toggle("Resizing", "Drag any edge or corner of the dock", &mut c.sizing);
+                        k.toggle("Snap the size to whole rows and columns", "", &mut c.size_snap);
+                        if k.toggle("Snap to the edges of the screen", "Top, left, right and bottom", &mut c.edge_snap) && !c.edge_snap {
+                            c.d.stick = 0;
+                            c.docks.iter_mut().for_each(|d| d.stick = 0);
+                        }
+                        k.slide("Distance from the edge", &mut c.margin, 0.0, 60.0, d.margin, 1.0, px);
+                        k.toggle("Lock in place", "Can't be moved or resized", &mut c.locked);
                     }
-                    k.slide("Distance from the edge", &mut c.margin, 0.0, 60.0, d.margin, 1.0, px);
-                    k.toggle("Lock in place", "Can't be moved or resized", &mut c.locked);
-                    if k.button("Make it fit all icons", "", "Fit") {
-                        out.push(Cmd::Fit);
+                    2 => {
+                        k.label("Background");
+                        k.choose("Style", &["Solid", "Acrylic", "Liquid glass"], &mut c.mode);
+                        let m = c.mode;
+                        let d = crate::cfg::look(m);
+                        let l = &mut c.looks[m];
+                        k.colour("Background color", &mut l.color);
+                        let mut t = 1.0 - l.opacity;
+                        k.slide("Transparency", &mut t, 0.0, 1.0, 1.0 - d.opacity, 0.01, pct);
+                        l.opacity = 1.0 - t;
+                        k.slide("Blur", &mut l.blur, 0.0, 100.0, d.blur, 1.0, px);
+                        if m == GLASS {
+                            k.slide("Tint", &mut l.tint, 0.0, 1.0, d.tint, 0.01, pct);
+                            k.slide("Frost", &mut l.frost, 0.0, 1.0, d.frost, 0.01, pct);
+                            k.slide("Refraction", &mut l.refract, 0.0, 100.0, d.refract, 1.0, px);
+                            k.slide("Edge depth", &mut l.depth, 4.0, 90.0, d.depth, 1.0, px);
+                            k.slide("Color split", &mut l.disp, 0.0, 1.0, d.disp, 0.01, pct);
+                            k.slide("Highlight", &mut l.spec, 0.0, 1.5, d.spec, 0.01, pct);
+                            k.slide("Light direction", &mut l.angle, 0.0, 360.0, d.angle, 1.0, |v| format!("{v:.0}\u{b0}"));
+                        }
+                        k.slide("Saturation", &mut l.sat, 0.0, 2.5, d.sat, 0.01, pct);
+                        k.slide("Brightness", &mut l.bright, 0.3, 1.8, d.bright, 0.01, pct);
+                        k.slide("Shadow", &mut c.shadow, 0.0, 1.0, 0.35, 0.01, pct);
+                        k.toggle("Outline", "A line around the dock and the menus", &mut l.line);
+                        if l.line {
+                            k.slide("Outline strength", &mut l.border, 0.05, 1.0, d.border, 0.01, pct);
+                            k.slide("Outline width", &mut l.line_w, 0.5, 8.0, d.line_w, 0.5, |v| format!("{v:.1} px"));
+                            k.toggle("Outline in its own color", "", &mut l.line_own);
+                            if l.line_own {
+                                k.colour("Outline color", &mut l.line_c);
+                            }
+                        }
+                        if k.button("Back to how this style came", "", "Reset") {
+                            *l = d;
+                            k.ch = true;
+                        }
+                        k.label("Secondary color");
+                        k.toggle("Secondary color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
+                        if c.acc_on {
+                            k.toggle("Follow the Windows accent color", "", &mut c.acc_win);
+                            if !c.acc_win {
+                                k.colour("Color", &mut c.acc);
+                            }
+                        }
+                        k.label("Animations");
+                        k.toggle("Animation when Windows starts", "Hiding, showing and starting it later only fade", &mut c.intro);
+                        if k.choose("Animation", &INTROS, &mut c.kind) {
+                            out.push(Cmd::Replay);
+                        }
+                        if k.button("See it", "", "Play") {
+                            out.push(Cmd::Replay);
+                        }
+                        k.slide("Wait before it", &mut c.delay, 0.0, 20.0, 3.0, 0.5, |v| format!("{v:.1} s"));
+                        k.slide("Speed of all animations", &mut c.speed, 0.4, 2.0, 1.0, 0.05, |v| format!("{v:.2}x"));
                     }
-                }
-                2 => {
-                    let b = r(k.x, k.y, k.w, 38.0);
-                    k.y += 50.0;
-                    k.ch |= k.u.pick(&g, p, id("mode"), b, &["Solid", "Acrylic", "Liquid glass"], &mut c.mode);
-                    let m = c.mode;
-                    let d = look_of(m);
-                    let l = &mut c.looks[m];
-                    k.colour("Background color", &mut l.color, &mut wheel);
-                    let mut t = 1.0 - l.opacity;
-                    k.slide("Transparency", &mut t, 0.0, 1.0, 1.0 - d.opacity, 0.01, pct);
-                    l.opacity = 1.0 - t;
-                    k.slide("Blur", &mut l.blur, 0.0, 100.0, d.blur, 1.0, px);
-                    if m == GLASS {
-                        k.slide("Tint", &mut l.tint, 0.0, 1.0, d.tint, 0.01, pct);
-                        k.slide("Frost", &mut l.frost, 0.0, 1.0, d.frost, 0.01, pct);
-                        k.slide("Refraction", &mut l.refract, 0.0, 100.0, d.refract, 1.0, px);
-                        k.slide("Edge depth", &mut l.depth, 4.0, 90.0, d.depth, 1.0, px);
-                        k.slide("Color split", &mut l.disp, 0.0, 1.0, d.disp, 0.01, pct);
-                        k.slide("Highlight", &mut l.spec, 0.0, 1.5, d.spec, 0.01, pct);
-                        k.slide("Light direction", &mut l.angle, 0.0, 360.0, d.angle, 1.0, |v| format!("{v:.0}\u{b0}"));
-                    } else {
-                        k.slide("Outline", &mut l.border, 0.0, 1.0, d.border, 0.01, pct);
+                    3 => {
+                        if let Some(b) = k.row("Save how it looks now", "Sizes, background, colors and the start animation") {
+                            let (hit, x) = k.push("save", b, b.right(), "Save");
+                            let w = (b.w * 0.34).clamp(90.0, 190.0).floor();
+                            k.u.field(&g, p, id("prof"), r(x - w - 8.0, b.y + 12.0, w, 32.0), &mut name, "Name");
+                            if hit {
+                                let n = match k.u.edit.as_ref().filter(|_| k.u.focus == id("prof")) {
+                                    Some(e) => e.text(),
+                                    _ => name.clone(),
+                                };
+                                let n = if n.trim().is_empty() { format!("Profile {}", c.profs.len() + 1) } else { n.trim().to_string() };
+                                let set = c.style();
+                                match c.profs.iter_mut().find(|q| q.name == n) {
+                                    Some(q) => q.set = set,
+                                    _ => c.profs.push(Prof { name: n, set }),
+                                }
+                                name.clear();
+                                (k.u.focus, k.u.edit) = (0, None);
+                                k.ch = true;
+                            }
+                        }
+                        let (mut wear, mut del) = (None, None);
+                        for i in 0..c.profs.len() {
+                            let (n, on) = (c.profs[i].name.clone(), look.profs.get(i).is_some_and(|q| look.wears(&q.set)));
+                            if let Some(b) = k.row(&n, if on { "In use" } else { "" }) {
+                                let key = format!("prof {i}");
+                                let (hit, x) = k.push(&key, b, b.right(), "Delete");
+                                if hit {
+                                    del = Some(i);
+                                }
+                                if !on {
+                                    let (hit, x) = k.push(&key, b, x - 8.0, "Use");
+                                    if hit {
+                                        wear = Some(c.profs[i].set.clone());
+                                    }
+                                    if k.push(&key, b, x - 8.0, "Update").0 {
+                                        c.profs[i].set = c.style();
+                                        k.ch = true;
+                                    }
+                                }
+                            }
+                        }
+                        k.label("Ready made");
+                        for (n, q) in ready() {
+                            let set = q.style();
+                            let on = look.wears(&set);
+                            if let Some(b) = k.row(n, if on { "In use" } else { "" }) {
+                                if !on && k.push(n, b, b.right(), "Use").0 {
+                                    wear = Some(set);
+                                }
+                            }
+                        }
+                        if let Some(s) = wear {
+                            c.wear(&s);
+                            k.ch = true;
+                        }
+                        if let Some(i) = del {
+                            c.profs.remove(i);
+                            k.ch = true;
+                        }
                     }
-                    k.slide("Saturation", &mut l.sat, 0.0, 2.5, d.sat, 0.01, pct);
-                    k.slide("Brightness", &mut l.bright, 0.3, 1.8, d.bright, 0.01, pct);
-                    k.slide("Shadow", &mut c.shadow, 0.0, 1.0, 0.35, 0.01, pct);
-                    if k.button("Back to how this mode came", "", "Reset") {
-                        c.looks[m] = d;
-                        k.ch = true;
-                    }
-                }
-                3 => {
-                    k.toggle("Secondary color", "For the selected tab, switches and marks. Off keeps everything plain", &mut c.acc_on);
-                    if c.acc_on {
-                        k.toggle("Follow the Windows accent color", "", &mut c.acc_win);
-                        if !c.acc_win {
-                            k.colour("Color", &mut c.acc, &mut wheel);
+                    _ => {
+                        if k.toggle("Start with Windows", "", &mut c.auto) {
+                            desk::autostart(c.auto);
+                        }
+                        let mut sys = !c.own_tasks;
+                        k.toggle("Use the default task manager", &format!("Opens {tasks} instead of the one built in here"), &mut sys);
+                        c.own_tasks = !sys;
+                        if k.button("Task Manager", "", "Open") {
+                            out.push(Cmd::Tasks);
                         }
                     }
                 }
-                4 => {
-                    if k.toggle("Start with Windows", "", &mut c.auto) {
-                        desk::autostart(c.auto);
-                    }
-                    k.toggle("Animation when the PC starts", "", &mut c.intro);
-                    k.slide("Wait before it", &mut c.delay, 0.0, 20.0, 3.0, 0.5, |v| format!("{v:.1} s"));
-                    k.slide("Speed of all animations", &mut c.speed, 0.4, 2.0, 1.0, 0.05, |v| format!("{v:.2}x"));
-                    if k.button("See it again", "", "Play") {
-                        out.push(Cmd::Replay);
-                    }
-                }
-                _ => {
-                    let mut sys = !c.own_tasks;
-                    let s = format!("Opens {tasks} instead of the one built in here");
-                    k.toggle("Use the default task manager", &s, &mut sys);
-                    c.own_tasks = !sys;
-                    if k.button("Task manager", "", "Open") {
-                        out.push(Cmd::Tasks);
-                    }
-                    let b = k.row("Files and folders open in", "Whatever is the default on this PC");
-                    g.text(files, r(b.x, b.y, b.w, b.h), 13.0, 600, p.text, Al::R);
-                }
+            }
+            if !seek.is_empty() && !k.any {
+                g.text("No setting by that name", r(k.x, v.y, k.w, 120.0), 14.0, 400, p.faint, Al::M);
             }
             tall = k.y - top + 28.0;
             ch = k.ch;
+            wheel = k.wheel;
             g.unlayer();
             g.unclip();
             u.area = None;
@@ -327,6 +558,7 @@ impl Settings {
             }
         });
         (self.page, self.turn, self.scroll, self.tall, self.wheel, self.hint) = (page, turn, scroll, tall, wheel, hint);
+        (self.find, self.name, self.dock) = (find, name, dock);
         if ch {
             cx.cfg = c;
             cx.out.push(Cmd::Changed);
@@ -334,8 +566,4 @@ impl Settings {
         cx.out.extend(out);
         mv
     }
-}
-
-fn look_of(m: usize) -> Look {
-    look(m)
 }

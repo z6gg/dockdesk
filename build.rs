@@ -1,9 +1,9 @@
 fn main() {
-    println!("cargo:rerun-if-changed=res/nook.ico");
+    println!("cargo:rerun-if-changed=res/dockdesk.ico");
     let mut r = winresource::WindowsResource::new();
-    r.set_icon_with_id("res/nook.ico", "1");
-    r.set("FileDescription", "Nook");
-    r.set("ProductName", "Nook");
+    r.set_icon_with_id("res/dockdesk.ico", "1");
+    r.set("FileDescription", "DockDesk");
+    r.set("ProductName", "DockDesk");
     r.set_manifest(
         r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
 <dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>

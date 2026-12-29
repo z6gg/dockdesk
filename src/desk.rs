@@ -1,5 +1,5 @@
 // the desktop itself: Explorer's icons, the wallpaper, what's on it and what can be done with it
-use crate::gfx::{Back, Gfx};
+use crate::gfx::{Back, Gfx, GRID};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::time::Duration;
@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
@@ -47,9 +48,9 @@ pub fn autostart(on: bool) {
     unsafe {
         if on {
             let v = HSTRING::from(format!("\"{}\"", exe().display()));
-            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, run, w!("Nook"), REG_SZ.0, Some(v.as_ptr() as _), (v.len() as u32 + 1) * 2);
+            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, run, w!("DockDesk"), REG_SZ.0, Some(v.as_ptr() as _), (v.len() as u32 + 1) * 2);
         } else {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, run, w!("Nook"));
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, run, w!("DockDesk"));
         }
     }
 }
@@ -89,20 +90,6 @@ pub fn desk_menu(x: i32, y: i32) {
     }
 }
 
-fn see(h: HWND, a: f32) {
-    unsafe {
-        let _ = SetLayeredWindowAttributes(h, COLORREF(0), (a.clamp(0.0, 1.0) * 255.0) as u8, LWA_ALPHA);
-    }
-}
-
-fn layered(h: HWND, on: bool) {
-    unsafe {
-        let x = GetWindowLongPtrW(h, GWL_EXSTYLE);
-        let bit = WS_EX_LAYERED.0 as isize;
-        SetWindowLongPtrW(h, GWL_EXSTYLE, if on { x | bit } else { x & !bit });
-    }
-}
-
 // fades them out or back in, on a thread of its own
 pub fn icons(show: bool, slow: bool) {
     std::thread::spawn(move || icons_now(show, slow));
@@ -113,35 +100,45 @@ pub fn icons_now(show: bool, slow: bool) {
         return;
     }
     let Some(h) = list() else { return };
+    let hidden = reg_num(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "HideIcons") == Some(1);
+    // they stay hidden when the user turned them off in Explorer
+    if unsafe { IsWindowVisible(h).as_bool() } == show || (show && hidden) {
+        return;
+    }
+    // Explorer's own windows are left alone, making them see-through turns the desktop black. Instead a picture
+    // of the desktop covers it, the icons change under that, and the picture fades away
+    match photo().filter(|_| slow) {
+        Some(p) => crate::post(crate::WM_VEIL, Box::into_raw(Box::new(p)) as usize, show as isize),
+        _ => toggle(show),
+    }
+}
+
+pub fn toggle(show: bool) {
+    if let Some(h) = list() {
+        unsafe {
+            let _ = ShowWindowAsync(h, if show { SW_SHOWNA } else { SW_HIDE });
+        }
+    }
+}
+
+// the desktop as it is, whatever is in front of it
+fn photo() -> Option<Pic> {
     unsafe {
-        let seen = IsWindowVisible(h).as_bool();
-        let hidden = reg_num(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "HideIcons") == Some(1);
-        // they stay hidden when the user turned them off in Explorer
-        if seen == show || (show && hidden) {
-            return;
-        }
-        if slow {
-            layered(h, true);
-            see(h, if show { 0.0 } else { 1.0 });
-            if show {
-                let _ = ShowWindowAsync(h, SW_SHOWNA);
-            }
-            let t = std::time::Instant::now();
-            loop {
-                let k = (t.elapsed().as_secs_f32() / 0.55).min(1.0);
-                let e = k * k * (3.0 - 2.0 * k);
-                see(h, if show { e } else { 1.0 - e });
-                if k >= 1.0 {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(8));
-            }
-        }
-        let _ = ShowWindowAsync(h, if show { SW_SHOWNA } else { SW_HIDE });
-        if slow {
-            std::thread::sleep(Duration::from_millis(60));
-            layered(h, false);
-        }
+        let v = screen();
+        let (w, h) = (v.right - v.left, v.bottom - v.top);
+        let sd = GetDC(None);
+        let md = CreateCompatibleDC(Some(sd));
+        let mut bits = std::ptr::null_mut();
+        let bm = CreateDIBSection(Some(sd), &dib(w, h), DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        let old = SelectObject(md, bm.into());
+        let ok = PrintWindow(progman()?, md, PRINT_WINDOW_FLAGS(2)).as_bool();
+        let mut px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
+        SelectObject(md, old);
+        let _ = DeleteObject(bm.into());
+        let _ = DeleteDC(md);
+        ReleaseDC(None, sd);
+        px.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+        (ok && avg(&px) > 0.004).then_some(Pic { w: w as u32, h: h as u32, px })
     }
 }
 
@@ -154,10 +151,10 @@ pub fn screen() -> RECT {
     }
 }
 
-struct Pic {
-    w: u32,
-    h: u32,
-    px: Vec<u8>,
+pub struct Pic {
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<u8>,
 }
 
 fn decode(p: &str, maxw: u32, maxh: u32) -> Result<Pic> {
@@ -194,51 +191,118 @@ fn avg(px: &[u8]) -> f32 {
     }
 }
 
-pub fn wall(g: &Gfx) -> Result<Back> {
+// everything it takes to draw it, read on another thread
+pub struct Wall {
+    pub sig: String,
+    v: RECT,
+    bg: u32,
+    // a screen, the picture on it and where that goes
+    all: Vec<(RECT, Pic, [f32; 4])>,
+    lum: f32,
+    grid: Vec<f32>,
+}
+
+// nothing when it's still the one from before, or not there yet
+pub fn wall_load(was: &str) -> Result<Wall> {
     unsafe {
         let v = screen();
         let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
         let pos = dw.GetPosition().unwrap_or(DWPOS_FILL);
         let bg = dw.GetBackgroundColor().map_or(0, |c| c.0);
-        let mut all = vec![];
+        let mut sig = format!("{bg} {} {v:?}", pos.0);
+        let mut on = vec![];
         for i in 0..dw.GetMonitorDevicePathCount().unwrap_or(0) {
-            let Ok(id) = dw.GetMonitorDevicePathAt(i) else { continue };
+            let Ok(id) = dw.GetMonitorDevicePathAt(i) else {
+                continue;
+            };
             // screens that are known but off have no place
-            let Ok(m) = dw.GetMonitorRECT(PCWSTR(id.0)) else { continue };
+            let Ok(m) = dw.GetMonitorRECT(PCWSTR(id.0)) else {
+                continue;
+            };
             if m.right <= m.left {
                 continue;
             }
             let m = if pos == DWPOS_SPAN { v } else { m };
             let p = dw.GetWallpaper(PCWSTR(id.0)).map(|p| take(p)).unwrap_or_default();
-            if let Ok(pic) = decode(&p, (m.right - m.left) as u32, (m.bottom - m.top) as u32) {
-                all.push((m, pic));
+            sig += &format!("|{p} {m:?} {:?}", std::fs::metadata(&p).and_then(|m| m.modified()).ok());
+            on.push((m, p));
+        }
+        if sig == was {
+            return Err(S_FALSE.into());
+        }
+        let (mut all, mut lost) = (vec![], false);
+        for (m, p) in on {
+            match decode(&p, (m.right - m.left) as u32, (m.bottom - m.top) as u32) {
+                Ok(pic) => {
+                    let (mw, mh) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
+                    let (w, h) = (pic.w as f32, pic.h as f32);
+                    let k = match pos {
+                        DWPOS_FIT => (mw / w).min(mh / h),
+                        DWPOS_CENTER | DWPOS_TILE => 1.0,
+                        _ => (mw / w).max(mh / h),
+                    };
+                    let (w, h) = if pos == DWPOS_STRETCH { (mw, mh) } else { (w * k, h * k) };
+                    let (ox, oy) = ((m.left - v.left) as f32, (m.top - v.top) as f32);
+                    let (x, y) = if pos == DWPOS_TILE { (ox, oy) } else { (ox + (mw - w) / 2.0, oy + (mh - h) / 2.0) };
+                    all.push((m, pic, [x, y, w, h]));
+                }
+                _ => lost |= !p.is_empty(),
             }
         }
-        let lum = if all.is_empty() { (bg & 255) as f32 / 255.0 } else { all.iter().map(|a| avg(&a.1.px)).sum::<f32>() / all.len() as f32 };
-        let mut b = g.back((v.right - v.left) as u32, (v.bottom - v.top) as u32, |g| {
-            let c = |s: u32| (bg >> s & 255) as f32 / 255.0;
-            g.d2.Clear(Some(&D2D1_COLOR_F { r: c(0), g: c(8), b: c(16), a: 1.0 }));
-            for (m, p) in &all {
-                let Some(b) = g.bmp_from(p.w, p.h, &p.px) else { continue };
-                let (mw, mh) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
-                let (w, h) = (p.w as f32, p.h as f32);
-                let k = match pos {
-                    DWPOS_FIT => (mw / w).min(mh / h),
-                    DWPOS_CENTER | DWPOS_TILE => 1.0,
-                    _ => (mw / w).max(mh / h),
-                };
-                let (w, h) = if pos == DWPOS_STRETCH { (mw, mh) } else { (w * k, h * k) };
-                let (ox, oy) = ((m.left - v.left) as f32, (m.top - v.top) as f32);
-                let (x, y) = if pos == DWPOS_TILE { (ox, oy) } else { (ox + (mw - w) / 2.0, oy + (mh - h) / 2.0) };
-                let area = D2D_RECT_F { left: ox, top: oy, right: ox + mw, bottom: oy + mh };
-                g.d2.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
-                g.d2.DrawBitmap(&b, Some(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
-                g.d2.PopAxisAlignedClip();
+        // the file is still being written
+        if lost && all.is_empty() && !was.is_empty() {
+            return Err(E_PENDING.into());
+        }
+        let own = |s: u32| (bg >> s & 255) as f32 / 255.0;
+        let flat = own(0) * 0.3 + own(8) * 0.59 + own(16) * 0.11;
+        let (vw, vh) = ((v.right - v.left) as f32, (v.bottom - v.top) as f32);
+        let mut grid = Vec::with_capacity(GRID.0 * GRID.1);
+        for y in 0..GRID.1 {
+            for x in 0..GRID.0 {
+                let mut t = 0.0;
+                for (dx, dy) in [(0.2, 0.3), (0.7, 0.2), (0.4, 0.8), (0.8, 0.7)] {
+                    let (px, py) = ((x as f32 + dx) * vw / GRID.0 as f32, (y as f32 + dy) * vh / GRID.1 as f32);
+                    t += all
+                        .iter()
+                        .find_map(|(m, p, q)| {
+                            let (sx, sy) = (px + v.left as f32, py + v.top as f32);
+                            if sx < m.left as f32 || sx >= m.right as f32 || sy < m.top as f32 || sy >= m.bottom as f32 {
+                                return None;
+                            }
+                            let (u, w) = ((px - q[0]) / q[2] * p.w as f32, (py - q[1]) / q[3] * p.h as f32);
+                            if u < 0.0 || w < 0.0 || u >= p.w as f32 || w >= p.h as f32 {
+                                return None;
+                            }
+                            let i = (w as usize * p.w as usize + u as usize) * 4;
+                            Some((p.px[i + 2] as f32 * 0.3 + p.px[i + 1] as f32 * 0.59 + p.px[i] as f32 * 0.11) / 255.0)
+                        })
+                        .unwrap_or(flat);
+                }
+                grid.push(t / 4.0);
             }
-        })?;
-        b.lum = lum;
-        Ok(b)
+        }
+        let lum = grid.iter().sum::<f32>() / grid.len() as f32;
+        Ok(Wall { sig, v, bg, all, lum, grid })
     }
+}
+
+pub fn wall_make(g: &Gfx, w: Wall) -> Result<Back> {
+    let v = w.v;
+    let mut b = g.back((v.right - v.left) as u32, (v.bottom - v.top) as u32, |g| unsafe {
+        let c = |s: u32| (w.bg >> s & 255) as f32 / 255.0;
+        g.d2.Clear(Some(&D2D1_COLOR_F { r: c(0), g: c(8), b: c(16), a: 1.0 }));
+        for (m, p, q) in &w.all {
+            let Some(b) = g.bmp_from(p.w, p.h, &p.px) else {
+                continue;
+            };
+            let area = D2D_RECT_F { left: (m.left - v.left) as f32, top: (m.top - v.top) as f32, right: (m.right - v.left) as f32, bottom: (m.bottom - v.top) as f32 };
+            g.d2.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
+            g.d2.DrawBitmap(&b, Some(&D2D_RECT_F { left: q[0], top: q[1], right: q[0] + q[2], bottom: q[1] + q[3] }), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+            g.d2.PopAxisAlignedClip();
+        }
+    })?;
+    (b.lum, b.grid) = (w.lum, w.grid);
+    Ok(b)
 }
 
 // what's on the screen right now, for what opens above other windows
@@ -270,7 +334,7 @@ pub fn shot(g: &Gfx, x: i32, y: i32, w: i32, h: i32) -> Result<Back> {
     }
 }
 
-fn dib(w: i32, h: i32) -> BITMAPINFO {
+pub fn dib(w: i32, h: i32) -> BITMAPINFO {
     BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -295,11 +359,16 @@ pub struct Ent {
 pub enum Job {
     List,
     Icon(String, u32),
+    // what the one in use was made from
+    Wall(String),
 }
 
 pub enum Msg {
     List(Vec<Ent>),
     Icon(String, u32, u32, u32, Vec<u8>),
+    Wall(Box<Wall>),
+    // the picture can't be read yet
+    Later,
     Procs(crate::procs::Snap),
 }
 
@@ -350,7 +419,9 @@ fn scan() -> Vec<Ent> {
     }
     let show = reg_num(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Hidden") == Some(1);
     for d in [&FOLDERID_Desktop, &FOLDERID_PublicDesktop] {
-        let Ok(rd) = std::fs::read_dir(folder(d)) else { continue };
+        let Ok(rd) = std::fs::read_dir(folder(d)) else {
+            continue;
+        };
         let mut here: Vec<Ent> = rd
             .flatten()
             .filter(|e| {
@@ -369,9 +440,8 @@ fn scan() -> Vec<Ent> {
     out
 }
 
-fn icon(key: &str, px: u32) -> Option<(u32, u32, Vec<u8>)> {
+fn grab(f: &IShellItemImageFactory, px: u32) -> Option<Pic> {
     unsafe {
-        let f: IShellItemImageFactory = item(key).ok()?.cast().ok()?;
         let bm = f.GetImage(SIZE { cx: px as i32, cy: px as i32 }, SIIGBF_BIGGERSIZEOK).ok()?;
         let mut o = BITMAP::default();
         GetObjectW(bm.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut o as *mut _ as _));
@@ -381,14 +451,121 @@ fn icon(key: &str, px: u32) -> Option<(u32, u32, Vec<u8>)> {
         let n = GetDIBits(dc, bm, 0, h as u32, Some(out.as_mut_ptr() as _), &mut dib(w, h), DIB_RGB_COLORS);
         ReleaseDC(None, dc);
         let _ = DeleteObject(bm.into());
-        if n == 0 {
+        if n == 0 || w <= 0 {
             return None;
         }
         if out.iter().skip(3).step_by(4).all(|a| *a == 0) {
             out.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
         }
-        Some((w as u32, h as u32, out))
+        // colors brighter than their alpha weren't multiplied by it yet
+        if out.chunks_exact(4).any(|p| p[0].max(p[1]).max(p[2]) > p[3]) {
+            for p in out.chunks_exact_mut(4) {
+                for i in 0..3 {
+                    p[i] = (p[i] as u32 * p[3] as u32 / 255) as u8;
+                }
+            }
+        }
+        Some(Pic { w: w as u32, h: h as u32, px: out })
     }
+}
+
+// Mitchell's filter, as wide as it has to be when making something smaller: smooth, without the halos of sharper ones
+fn shrink(p: &Pic, w: usize, h: usize) -> Vec<f32> {
+    let weigh = |from: usize, to: usize| -> Vec<(usize, Vec<f32>)> {
+        let k = from as f32 / to as f32;
+        let wide = k.max(1.0);
+        (0..to)
+            .map(|i| {
+                let c = (i as f32 + 0.5) * k - 0.5;
+                let (lo, hi) = ((c - 2.0 * wide).ceil().max(0.0) as usize, ((c + 2.0 * wide).floor() as usize).min(from - 1));
+                let mut v: Vec<f32> = (lo..=hi)
+                    .map(|j| {
+                        let x = ((j as f32 - c) / wide).abs();
+                        if x < 1.0 {
+                            (7.0 * x * x * x - 12.0 * x * x + 16.0 / 3.0) / 6.0
+                        } else if x < 2.0 {
+                            (-7.0 / 3.0 * x * x * x + 12.0 * x * x - 20.0 * x + 32.0 / 3.0) / 6.0
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect();
+                let t: f32 = v.iter().sum();
+                v.iter_mut().for_each(|x| *x /= t);
+                (lo, v)
+            })
+            .collect()
+    };
+    let (pw, ph) = (p.w as usize, p.h as usize);
+    let mut mid = vec![0f32; w * ph * 4];
+    for (x, (lo, v)) in weigh(pw, w).iter().enumerate() {
+        for y in 0..ph {
+            for (j, k) in v.iter().enumerate() {
+                let i = (y * pw + lo + j) * 4;
+                for c in 0..4 {
+                    mid[(y * w + x) * 4 + c] += p.px[i + c] as f32 * k;
+                }
+            }
+        }
+    }
+    let mut out = vec![0f32; w * h * 4];
+    for (y, (lo, v)) in weigh(ph, h).iter().enumerate() {
+        for (j, k) in v.iter().enumerate() {
+            for i in 0..w * 4 {
+                out[y * w * 4 + i] += mid[(lo + j) * w * 4 + i] * k;
+            }
+        }
+    }
+    out
+}
+
+// exactly px big. The shell only has a few sizes and scales the rest itself, badly, so this starts from the biggest
+fn icon(key: &str, px: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let f: IShellItemImageFactory = item(key).ok()?.cast().ok()?;
+    let mut p = grab(&f, px.max(256))?;
+    let (mut x0, mut y0, mut x1, mut y1) = (p.w, p.h, 0, 0);
+    for (i, q) in p.px.chunks_exact(4).enumerate() {
+        if q[3] > 10 {
+            let (x, y) = (i as u32 % p.w, i as u32 / p.w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    // an icon that only comes small sits in the middle of a big empty square
+    if p.w > px && x1 > x0 && (x1 - x0).max(y1 - y0) < p.w * 2 / 5 {
+        let (w, h) = (x1 - x0, y1 - y0);
+        match grab(&f, 48).filter(|q| q.w <= 64) {
+            Some(q) => p = q,
+            _ => {
+                let cut = (y0..y1).flat_map(|y| p.px[((y * p.w + x0) * 4) as usize..((y * p.w + x1) * 4) as usize].to_vec()).collect();
+                p = Pic { w, h, px: cut };
+            }
+        }
+    }
+    let n = px as usize;
+    let k = n as f32 / p.w.max(p.h) as f32;
+    let (w, h) = (((p.w as f32 * k).round() as usize).clamp(1, n), ((p.h as f32 * k).round() as usize).clamp(1, n));
+    let mut out = vec![0u8; n * n * 4];
+    let (ox, oy) = ((n - w) / 2, (n - h) / 2);
+    let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+    if (w as u32, h as u32) == (p.w, p.h) {
+        for y in 0..h {
+            let at = ((y + oy) * n + ox) * 4;
+            out[at..at + w * 4].copy_from_slice(&p.px[y * w * 4..(y + 1) * w * 4]);
+        }
+    } else {
+        let q = shrink(&p, w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let (i, o) = ((y * w + x) * 4, ((y + oy) * n + x + ox) * 4);
+                let a = byte(q[i + 3]);
+                for c in 0..3 {
+                    out[o + c] = byte(q[i + c]).min(a);
+                }
+                out[o + 3] = a;
+            }
+        }
+    }
+    Some((px, px, out))
 }
 
 // one thread for everything the shell can be slow at
@@ -399,6 +576,11 @@ pub fn worker(out: Sender<Msg>) -> Sender<Job> {
         while let Ok(j) = rx.recv() {
             let m = match j {
                 Job::List => Msg::List(scan()),
+                Job::Wall(was) => match wall_load(&was) {
+                    Ok(w) => Msg::Wall(Box::new(w)),
+                    Err(e) if e.code() == E_PENDING => Msg::Later,
+                    _ => continue,
+                },
                 Job::Icon(k, px) => match icon(&k, px) {
                     Some((w, h, b)) => Msg::Icon(k, px, w, h, b),
                     // asked for again when it's there, a file can still be on its way
@@ -426,7 +608,13 @@ pub fn go(f: impl FnOnce() + Send + 'static) {
 pub fn run(verb: &str, file: &str, args: &str) -> bool {
     let (v, f, a) = (HSTRING::from(verb), HSTRING::from(file), HSTRING::from(args));
     let d = HSTRING::from(Path::new(file).parent().filter(|_| !file.starts_with("::")).map_or(String::new(), |p| p.to_string_lossy().into_owned()));
-    let p = |s: &HSTRING| if s.is_empty() { PCWSTR::null() } else { PCWSTR(s.as_ptr()) };
+    let p = |s: &HSTRING| {
+        if s.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(s.as_ptr())
+        }
+    };
     unsafe {
         let mut e = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,

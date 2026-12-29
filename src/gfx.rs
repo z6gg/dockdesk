@@ -83,11 +83,35 @@ pub struct Back {
     pub w: u32,
     pub h: u32,
     pub lum: f32,
+    // how light it is in each part of it, GRID wide and high
+    pub grid: Vec<f32>,
     pub sharp: ID2D1Bitmap1,
     soft: ID3D11ShaderResourceView,
     half: ID2D1Bitmap1,
     soft_bmp: ID2D1Bitmap1,
     done: Cell<f32>,
+}
+
+pub const GRID: (usize, usize) = (96, 54);
+
+impl Back {
+    // how light the part under a rectangle is, in pixels
+    pub fn lum_in(&self, a: R) -> f32 {
+        if self.grid.is_empty() {
+            return self.lum;
+        }
+        let (kx, ky) = (GRID.0 as f32 / self.w as f32, GRID.1 as f32 / self.h as f32);
+        let at = |v: f32, n: usize| (v.max(0.0) as usize).min(n - 1);
+        let (x0, x1, y0, y1) = (at(a.x * kx, GRID.0), at(a.right() * kx, GRID.0), at(a.y * ky, GRID.1), at(a.bottom() * ky, GRID.1));
+        let (mut t, mut n) = (0.0, 0.0);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                t += self.grid[y * GRID.0 + x];
+                n += 1.0;
+            }
+        }
+        t / n
+    }
 }
 
 pub struct Gfx {
@@ -105,7 +129,9 @@ pub struct Gfx {
     rast: ID3D11RasterizerState,
     br: ID2D1SolidColorBrush,
     blur: ID2D1Effect,
-    fonts: RefCell<HashMap<(u32, u16, Al, bool), IDWriteTextFormat>>,
+    fonts: RefCell<HashMap<(u32, u16, Al, u8), IDWriteTextFormat>>,
+    // how far down the line its letters stand, per font
+    base: RefCell<HashMap<(u32, u16, bool), (f32, f32)>>,
     wide: RefCell<HashMap<(String, u32, u16), f32>>,
     s: Cell<f32>,
     _q: Option<DispatcherQueueController>,
@@ -151,6 +177,9 @@ fn col(c: C) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: c[0], g: c[1], b: c[2], a: c[3] }
 }
 
+const TEXT: u8 = 0;
+const ICON: u8 = 1;
+const WHOLE: u8 = 2;
 const NOSTYLE: Option<&ID2D1StrokeStyle> = None;
 
 impl Gfx {
@@ -192,7 +221,7 @@ impl Gfx {
             dev.CreateVertexShader(&compile(s!("vs"), s!("vs_5_0"))?, None::<&ID3D11ClassLinkage>, Some(&mut vs))?;
             dev.CreatePixelShader(&compile(s!("ps"), s!("ps_5_0"))?, None::<&ID3D11ClassLinkage>, Some(&mut ps))?;
             dev.CreateBuffer(
-                &D3D11_BUFFER_DESC { ByteWidth: 128, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() },
+                &D3D11_BUFFER_DESC { ByteWidth: 144, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() },
                 None,
                 Some(&mut cb),
             )?;
@@ -240,6 +269,7 @@ impl Gfx {
                 blend: blend.unwrap(),
                 rast: rast.unwrap(),
                 fonts: Default::default(),
+                base: Default::default(),
                 wide: Default::default(),
                 s: Cell::new(1.0),
                 dev,
@@ -332,7 +362,7 @@ impl Gfx {
         let (_, half) = self.tex(w / 2, h / 2)?;
         let (soft, soft_bmp) = self.tex(w / 2, h / 2)?;
         self.on(&sharp, || paint(self));
-        Ok(Back { w, h, lum: 0.3, sharp, soft, half, soft_bmp, done: Cell::new(-1.0) })
+        Ok(Back { w, h, lum: 0.3, grid: vec![], sharp, soft, half, soft_bmp, done: Cell::new(-1.0) })
     }
 
     fn on(&self, b: &ID2D1Bitmap1, f: impl FnOnce()) {
@@ -383,7 +413,8 @@ impl Gfx {
         let ang = k.angle.to_radians();
         let shs = SHADOW * s;
         let (bx, by, bw, bh) = back.map_or((0.0, 0.0, 1.0, 1.0), |(b, x, y)| (x, y, b.w as f32, b.h as f32));
-        let p: [f32; 32] = [
+        let ink = hex(k.line_c, 1.0);
+        let p: [f32; 36] = [
             a.x * s,
             a.y * s,
             a.w * s,
@@ -412,9 +443,13 @@ impl Gfx {
             k.bright,
             shadow,
             shs,
-            k.border,
+            if k.line { k.border } else { 0.0 },
             s,
-            0.0,
+            k.line_w,
+            k.line_own as u8 as f32,
+            ink[0],
+            ink[1],
+            ink[2],
             0.0,
         ];
         let e = a.grow(if shadow > 0.0 { SHADOW } else { 2.0 });
@@ -453,6 +488,14 @@ impl Gfx {
         let s = self.s.get();
         unsafe {
             self.d2.SetTransform(&Matrix3x2 { M11: k * s, M12: 0.0, M21: 0.0, M22: k * s, M31: (cx - cx * k + x) * s, M32: (cy - cy * k + y) * s });
+        }
+    }
+    // turned around (cx, cy)
+    pub fn spin(&self, a: f32, cx: f32, cy: f32) {
+        let s = self.s.get();
+        let (n, c) = a.sin_cos();
+        unsafe {
+            self.d2.SetTransform(&Matrix3x2 { M11: c * s, M12: n * s, M21: -n * s, M22: c * s, M31: (cx - cx * c + cy * n) * s, M32: (cy - cx * n - cy * c) * s });
         }
     }
     pub fn xf0(&self) {
@@ -515,12 +558,12 @@ impl Gfx {
 
     // --- text
 
-    fn font(&self, size: f32, wt: u16, al: Al, icon: bool) -> IDWriteTextFormat {
+    fn font(&self, size: f32, wt: u16, al: Al, kind: u8) -> IDWriteTextFormat {
         self.fonts
             .borrow_mut()
-            .entry(((size * 100.0) as u32, wt, al, icon))
+            .entry(((size * 100.0) as u32, wt, al, kind))
             .or_insert_with(|| unsafe {
-                let fam = if icon { w!("Segoe Fluent Icons") } else { w!("Segoe UI Variable Text") };
+                let fam = if kind == ICON { w!("Segoe Fluent Icons") } else { w!("Segoe UI Variable Text") };
                 let f = self
                     .dw
                     .CreateTextFormat(
@@ -540,7 +583,7 @@ impl Gfx {
                 });
                 let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-                if !icon {
+                if kind == TEXT {
                     if let Ok(s) = self.dw.CreateEllipsisTrimmingSign(&f) {
                         let _ = f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &s);
                     }
@@ -549,21 +592,39 @@ impl Gfx {
             })
             .clone()
     }
-    fn put(&self, t: &str, a: R, f: &IDWriteTextFormat, c: C) {
+    fn put(&self, t: &str, a: R, size: f32, wt: u16, c: C, al: Al, kind: u8) {
         if c[3] <= 0.004 || t.is_empty() {
             return;
         }
         let u: Vec<u16> = t.encode_utf16().collect();
+        let f = self.font(size, wt, al, kind);
+        let (up, lh) = *self.base.borrow_mut().entry(((size * 100.0) as u32, wt, kind == ICON)).or_insert_with(|| unsafe {
+            let mut m = [DWRITE_LINE_METRICS::default()];
+            let mut n = 0;
+            if let Ok(l) = self.dw.CreateTextLayout(&[120], &f, 999.0, 99.0) {
+                let _ = l.GetLineMetrics(Some(&mut m), &mut n);
+            }
+            (m[0].baseline, m[0].height)
+        });
+        // Direct2D would push each line to a whole pixel, which makes moving text jump; so it doesn't,
+        // and the letters are put on a whole pixel here whenever their box is on one
+        let s = self.s.get();
+        let b = ((a.h - lh) / 2.0 + up) * s;
+        let a = R { y: a.y + (b.round() - b) / s, ..a };
         unsafe {
             self.br.SetColor(&col(c));
-            self.d2.DrawText(&u, f, &a.d2(), &self.br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+            self.d2.DrawText(&u, &f, &a.d2(), &self.br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
     pub fn text(&self, t: &str, a: R, size: f32, wt: u16, c: C, al: Al) {
-        self.put(t, a, &self.font(size, wt, al, false), c);
+        self.put(t, a, size, wt, c, al, TEXT);
+    }
+    // never shortened, for a box that's still growing around it
+    pub fn whole(&self, t: &str, a: R, size: f32, wt: u16, c: C, al: Al) {
+        self.put(t, a, size, wt, c, al, WHOLE);
     }
     pub fn glyph(&self, t: &str, a: R, size: f32, c: C) {
-        self.put(t, a, &self.font(size, 400, Al::M, true), c);
+        self.put(t, a, size, 400, c, Al::M, ICON);
     }
     pub fn width(&self, t: &str, size: f32, wt: u16) -> f32 {
         let k = (t.to_string(), (size * 100.0) as u32, wt);
@@ -583,7 +644,9 @@ impl Gfx {
         let u: Vec<u16> = t.encode_utf16().collect();
         let mut out = vec![];
         unsafe {
-            let Ok(l) = self.dw.CreateTextLayout(&u, &self.font(size, wt, Al::L, false), 9999.0, 99.0) else { return vec![0.0; t.chars().count() + 1] };
+            let Ok(l) = self.dw.CreateTextLayout(&u, &self.font(size, wt, Al::L, TEXT), 9999.0, 99.0) else {
+                return vec![0.0; t.chars().count() + 1];
+            };
             let mut at = 0u32;
             let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
             for c in t.chars() {
@@ -620,6 +683,10 @@ impl Surf {
             }
         }
         let _ = self.vis.SetSize(Vector2 { X: w as f32, Y: h as f32 });
+    }
+
+    pub fn fade(&self, k: f32) {
+        let _ = self.vis.SetOpacity(k);
     }
 
     pub fn live(&self, on: bool) {

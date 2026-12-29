@@ -13,13 +13,15 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const BAR: f32 = 42.0;
 // the three buttons at the right of the bar
 pub const BTNS: f32 = 118.0;
-const MIN: f32 = 0.5;
+// these stay easy to read whatever the dock looks like: never more than 6% see-through
+const MIN: f32 = 0.94;
 
 pub struct Win {
     pub surf: Surf,
     pub s: f32,
     pub ui: Ui,
     title: &'static str,
+    ink: Ink,
     track: bool,
 }
 
@@ -32,7 +34,7 @@ impl Win {
         let (x, y) = ((a.left + a.right - w) / 2, (a.top + a.bottom - h) / 2);
         let hwnd = crate::window(kind, WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 & !WS_SYSMENU.0), WS_EX_NOREDIRECTIONBITMAP, x, y, w, h, None)?;
         unsafe {
-            let _ = SetWindowTextW(hwnd, &HSTRING::from(format!("{title} - Nook")));
+            let _ = SetWindowTextW(hwnd, &HSTRING::from(format!("{title} - DockDesk")));
             let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
             let round = DWMWCP_ROUND;
@@ -41,7 +43,7 @@ impl Win {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
         }
         let surf = cx.g.surf(hwnd, w as u32, h as u32, true)?;
-        Ok(Self { surf, s, ui: Ui { mx: -1.0, my: -1.0, ..Default::default() }, title, track: false })
+        Ok(Self { surf, s, ui: Ui { mx: -1.0, my: -1.0, ..Default::default() }, title, ink: Ink::default(), track: false })
     }
 
     pub fn show(&self) {
@@ -50,7 +52,7 @@ impl Win {
 
     pub fn event(&mut self, g: &Gfx, m: u32, w: usize, l: isize) {
         let u = &mut self.ui;
-        if (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&m) && m != WM_MOUSEWHEEL {
+        if (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&m) && m != WM_MOUSEWHEEL && m != WM_MOUSEHWHEEL {
             (u.mx, u.my) = ((l & 0xffff) as i16 as f32 / self.s, (l >> 16 & 0xffff) as i16 as f32 / self.s);
             if !self.track {
                 self.track = true;
@@ -92,7 +94,7 @@ impl Win {
     }
 
     // f draws below the bar; true while something moves
-    pub fn frame(&mut self, g: &Gfx, c: &Cfg, wall: f32, dt: f32, f: impl FnOnce(&mut Ui, &Pal, R)) -> bool {
+    pub fn frame(&mut self, g: &Gfx, c: &Cfg, dt: f32, f: impl FnOnce(&mut Ui, &Pal, R)) -> bool {
         if self.surf.begin(g, self.s).is_err() {
             return false;
         }
@@ -103,7 +105,9 @@ impl Win {
         self.surf.live(live_blur(c.mode, k));
         // Windows rounds the corners itself, so the glass goes a bit beyond them
         g.glass(&self.surf, r(0.0, 0.0, w, h), 8.0, c.mode, k, MIN, None, 1.0, 0.0);
-        let p = pal(c, wall, MIN);
+        let (p, inking) = self.ink.pal(c, 0.2, MIN, dt);
+        let u = &mut self.ui;
+        u.moving = inking;
         let hwnd = self.surf.h;
         let title = self.title;
         self.surf.pen(g, || {

@@ -55,7 +55,9 @@ struct Seen {
 
 fn path(pid: u32) -> String {
     unsafe {
-        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
         let mut b = [0u16; 1024];
         let mut n = 1024;
         let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
@@ -108,7 +110,9 @@ impl Gpu {
                 // pid_1234_luid_0x..._phys_0_eng_3_engtype_3D
                 let s = i.szName.to_string().unwrap_or_default();
                 let mut p = s.splitn(3, '_');
-                let (Some(_), Some(pid), Some(rest)) = (p.next(), p.next(), p.next()) else { continue };
+                let (Some(_), Some(pid), Some(rest)) = (p.next(), p.next(), p.next()) else {
+                    continue;
+                };
                 let e: &mut f32 = by.entry(pid.parse().unwrap_or(0)).or_insert(0.0);
                 *e = e.max(v);
                 *eng.entry(rest.to_string()).or_default() += v;
@@ -227,7 +231,9 @@ pub fn watch(tx: Sender<Msg>, on: Arc<AtomicBool>) {
 
 fn end(pid: u32) -> bool {
     unsafe {
-        let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) else { return false };
+        let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) else {
+            return false;
+        };
         let ok = TerminateProcess(h, 1).is_ok();
         let _ = CloseHandle(h);
         ok

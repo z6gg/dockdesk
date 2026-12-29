@@ -71,7 +71,7 @@ impl Tasks {
         let on = Arc::new(AtomicBool::new(true));
         let win = Win::new(cx, crate::TASKS, "Task Manager", 740.0, 580.0)?;
         procs::watch(tx, on.clone());
-        Ok(Self { win, on, snap: Snap::default(), got: false, groups: vec![], open: HashSet::new(), sel: None, sort: 0, down: true, find: String::new(), scroll: 0.0 })
+        Ok(Self { win, on, snap: Snap::default(), got: false, groups: vec![], open: HashSet::new(), sel: None, sort: 1, down: true, find: String::new(), scroll: 0.0 })
     }
 
     pub fn take(&mut self, s: Snap) {
@@ -151,7 +151,6 @@ impl Tasks {
     pub fn frame(&mut self, cx: &mut Cx, dt: f32) -> bool {
         let g = cx.g.clone();
         let c = cx.cfg.clone();
-        let lum = cx.wall.as_ref().map_or(0.2, |w| w.lum);
         let lines = self.lines();
         let (mut sel, mut sort, mut down, mut find, mut scroll) = (self.sel.clone(), self.sort, self.down, self.find.clone(), self.scroll);
         let mut open = std::mem::take(&mut self.open);
@@ -159,7 +158,7 @@ impl Tasks {
         let s = self.win.s;
         let mut out = vec![];
         let mut menu: Option<usize> = None;
-        let mv = self.win.frame(&g, &c, lum, dt, |u, p, a| {
+        let mv = self.win.frame(&g, &c, dt, |u, p, a| {
             // fewer columns when it's narrow: the graphics card goes first, then the disk
             let cols: &[usize] = if a.w > 620.0 {
                 &[0, 1, 2, 3]
@@ -189,7 +188,7 @@ impl Tasks {
                 let o = u.over(b) as u8 as f32;
                 let o = u.ease(key, o, 26.0);
                 g.fill(b, 9.0, alpha(p.hover, o));
-                let v = if *i == 2 { totals[2] } else { u.ease(key ^ 1, totals[*i], 9.0) };
+                let v = if *i == 2 { totals[2] } else { u.ease(key ^ 1, totals[*i], 20.0) };
                 let t = if *i == 2 { amount(2, v) } else { format!("{v:.0}%") };
                 g.text(if got { &t } else { "" }, r(b.x, b.y + 5.0, b.w - 10.0, 22.0), 16.0, 600, p.text, Al::R);
                 let on = u.ease(key ^ 2, (sort == *i as i32) as u8 as f32, 24.0);
@@ -246,8 +245,8 @@ impl Tasks {
                     u.jump(key, to);
                     continue;
                 }
-                let y = v.y + u.ease(key, to, 15.0) - sy;
-                let there = u.from(key ^ 1, 0.0, 1.0, 14.0);
+                let y = v.y + u.ease(key, to, 42.0) - sy;
+                let there = u.from(key ^ 1, 0.0, 1.0, 40.0);
                 let b = r(10.0, y, a.w - 24.0, ROW);
                 let chev = r(b.x, y, 28.0, ROW);
                 if l.many > 1 && u.click(key ^ 2, chev) {
@@ -266,7 +265,7 @@ impl Tasks {
                 let o = u.over(b) as u8 as f32;
                 let o = u.ease(key ^ 3, o, 28.0);
                 let on = u.ease(key ^ 4, (sel.as_ref() == Some(&l.key)) as u8 as f32, 24.0);
-                g.fill(b, 8.0, alpha(p.hover, o * 0.8 * there));
+                g.fill(b, 8.0, alpha(p.hover, o * 0.8 * there * (1.0 - on)));
                 g.fill(b, 8.0, alpha(p.sel, on * there));
                 if l.many > 1 {
                     let t = u.ease(key ^ 5, open.contains(&l.key) as u8 as f32, 20.0);
@@ -298,7 +297,7 @@ impl Tasks {
                     let q = r(xs[*i] + 3.0, y + 3.0, cw(*i) - 6.0, ROW - 6.0);
                     // the busier, the stronger its cell is filled
                     let heat = (n / [30.0, (snap.ram * 0.12).max(1.0), 20.0, 40.0][*i]).clamp(0.0, 1.0).sqrt();
-                    let heat = u.ease(key ^ (16 + *i as u64), heat, 9.0);
+                    let heat = u.ease(key ^ (16 + *i as u64), heat, 24.0);
                     g.fill(q, 6.0, alpha(if c.acc_on { p.acc } else { p.text }, heat * 0.24 * there));
                     let ink = if n < 0.05 { p.faint } else { p.text };
                     g.text(&amount(*i, n), r(q.x, y, q.w - 7.0, ROW), 12.5, 400, alpha(ink, there), Al::R);
