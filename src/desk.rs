@@ -793,7 +793,16 @@ pub fn tuck(keys: &[String], on: bool, ask: bool) {
             match SetFileAttributesW(&f, FILE_FLAGS_AND_ATTRIBUTES(n)) {
                 Err(e) if e.code() == E_ACCESSDENIED => denied.push(k.clone()),
                 Err(e) => crate::log(&format!("tuck {k}: {e}")),
-                _ => SHChangeNotify(SHCNE_ATTRIBUTES, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, Some(f.as_ptr() as _), None),
+                _ => {
+                    // told that it's gone or new, Explorer changes just that one icon instead of showing it faded
+                    let ev = match (on, a & FILE_ATTRIBUTE_DIRECTORY.0 != 0) {
+                        (true, true) => SHCNE_RMDIR,
+                        (true, _) => SHCNE_DELETE,
+                        (_, true) => SHCNE_MKDIR,
+                        _ => SHCNE_CREATE,
+                    };
+                    SHChangeNotify(ev, SHCNF_PATHW | SHCNF_FLUSH, Some(f.as_ptr() as _), None);
+                }
             }
         }
     }
