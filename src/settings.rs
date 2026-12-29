@@ -13,7 +13,7 @@ const PAGES: [(&str, &str); 5] = [("Dock", "\u{E8A9}"), ("Size and place", "\u{E
 
 // the tabs of each page
 const TABS: [&[&str]; 5] = [
-    &["Docks", "Name and tabs", "Icons"],
+    &["General", "Name and tabs", "Icons"],
     &["Icons", "Size", "Scrolling", "Place"],
     &["Background", "Glass", "Edges", "Colors", "Animation"],
     &["Yours", "Ready made"],
@@ -386,7 +386,7 @@ impl Settings {
                 match at {
                     0 => {
                         let many = c.docks.len() > 1;
-                        if k.on("Docks") {
+                        if k.on("General") {
                             if let Some(b) = k.row("Docks", "Each has its own icons, name, tabs, size and place") {
                                 let (hit, x) = k.push("docks", b, b.right(), "New dock");
                                 if hit {
@@ -397,14 +397,14 @@ impl Settings {
                                 }
                             }
                         }
-                        if many && (k.on("Docks") || k.on("Name and tabs")) {
+                        if many && (k.on("General") || k.on("Name and tabs")) {
                             let names: Vec<String> = (0..c.docks.len()).map(|i| c.dock(i).title.clone()).collect();
                             let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
                             let was = k.ch;
                             k.choose("Dock to change", &names, &mut dock);
                             k.ch = was;
                         }
-                        if k.on("Docks") {
+                        if k.on("General") {
                             k.toggle("Desktop mode", "Icons stay on the desktop, and only the ones you drag into a dock are in it", &mut c.desk);
                         }
                         if k.on("Name and tabs") {
