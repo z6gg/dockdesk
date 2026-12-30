@@ -3,7 +3,9 @@ $ErrorActionPreference = 'Stop'
 $at = "$env:LOCALAPPDATA\Programs\DockDesk"
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $list = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C0E5B0A-3E0B-4B57-9C55-D0C4DE5C0001}_is1'
-function setup { Start-Process out/DockDesk-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log' -Wait }
+# -Wait would wait for the app that's started too
+function go($what, $how) { $p = Start-Process $what "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $how" -PassThru; if (!$p.WaitForExit(90000)) { throw "$what hangs" } }
+function setup { go out/DockDesk-Setup.exe '/LOG=setup.log' }
 function alive { @(Get-Process DockDesk -ErrorAction Ignore).Count }
 setup
 Start-Sleep 8
@@ -16,7 +18,7 @@ $was = (Get-Process DockDesk).Id
 setup
 Start-Sleep 5
 if ((alive) -ne 1 -or (Get-Process DockDesk).Id -eq $was) { throw 'did not start again' }
-Start-Process "$at\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+go "$at\unins000.exe"
 Start-Sleep 5
 if ((alive) -or (Test-Path "$at\DockDesk.exe") -or (Test-Path $list) -or (Get-ItemProperty $run).DockDesk) { throw 'something is left' }
 'removed'

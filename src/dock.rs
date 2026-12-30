@@ -136,7 +136,7 @@ impl Shake {
                 (self.at[i], self.dir[i]) = (v, d.signum());
                 self.turns[i].push(std::time::Instant::now());
             }
-            self.turns[i].retain(|t| t.elapsed().as_secs_f32() < 1.4);
+            self.turns[i].retain(|t| t.elapsed().as_secs_f32() < 1.4 * crate::slow());
         }
         self.turns.iter().any(|t| t.len() >= 8)
     }

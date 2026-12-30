@@ -264,6 +264,11 @@ pub fn quiet() -> bool {
     static Q: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *Q.get_or_init(|| std::env::var("DOCKDESK_DIR").is_ok())
 }
+// for filming on a slow PC: everything takes that many times longer, and the film is sped up again
+pub fn slow() -> f32 {
+    static S: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("DOCKDESK_SLOW").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0f32).max(1.0))
+}
 const AWAY: i32 = 20000;
 
 pub fn show(h: HWND, front: bool) {
@@ -1480,7 +1485,7 @@ impl App {
         } else {
             self.last_dt += (dt - self.last_dt) * 0.08;
         }
-        let dt = self.last_dt * self.cx.cfg.speed.clamp(0.2, 4.0);
+        let dt = self.last_dt * self.cx.cfg.speed.clamp(0.2, 4.0) / slow();
         let cx = &mut self.cx;
         let was = std::mem::take(&mut self.live);
         if cx.wall_t < 1.0 {
