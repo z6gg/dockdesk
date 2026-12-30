@@ -9,7 +9,7 @@ marks = {n: float(t) for t, n in (l.split() for l in open(f'{src}/marks.txt', en
 path = np.array([[float(v) for v in l.split()] for l in open(f'{src}/path.txt') if l.strip()])
 
 def frames(a, b):
-    p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', f'{src}/raw.mkv', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
+    p = subprocess.Popen(['ffmpeg', '-v', 'quiet', '-i', f'{src}/raw.mkv', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
     i = 0
     while i < b:
         d = p.stdout.read(W * H * 3)
@@ -18,7 +18,8 @@ def frames(a, b):
         if i >= a:
             yield i, np.frombuffer(d, np.uint8).reshape(H, W, 3)
         i += 1
-    p.kill()
+    p.stdout.close()
+    p.wait()
 
 # the lamp in the corner says how far the film is behind the clock
 first = next(i for i, f in frames(0, 200) if f[60, 60].min() > 250)
@@ -47,7 +48,7 @@ def arrow(z):
 
 up, down = arrow(1.25), arrow(1.12)
 
-def clip(name, a, b, box, width, every=2, q=72, still=False):
+def clip(name, a, b, box, width, every=2, q=84, still=False):
     x, y, w, h = box
     dur = []
     pics = []

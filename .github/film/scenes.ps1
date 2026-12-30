@@ -43,8 +43,8 @@ Start-Sleep -Milliseconds 400
 [U]::rest(0.7)
 [U]::to(442, 378, 0.6); [U]::click(); [U]::rest(0.6)
 [U]::to(592, 455, 0.4); [U]::click(); [U]::rest(1.1)
-[U]::to(520, 455, 0.4); [U]::click(); [U]::rest(1.0)
-[U]::to(683, 455, 0.4); [U]::click(); [U]::rest(1.3)
+[U]::to(520, 421, 0.4); [U]::click(); [U]::rest(1.0)
+[U]::to(683, 421, 0.4); [U]::click(); [U]::rest(1.3)
 mark end
 Start-Sleep 1
 $rec.StandardInput.Write('q'); $rec.WaitForExit()
