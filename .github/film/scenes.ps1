@@ -41,16 +41,15 @@ Start-Process app/DockDesk.exe
 Start-Sleep -Milliseconds 400
 [U]::place('DockDesk', 412, 232, 560, 420)
 [U]::rest(0.7)
-[U]::to(438, 370, 0.3); [U]::click(); [U]::rest(0.8)
-shot n1
+[U]::to(442, 378, 0.6); [U]::click(); [U]::rest(0.6)
+[U]::to(592, 455, 0.4); [U]::click(); [U]::rest(1.1)
+[U]::to(520, 455, 0.4); [U]::click(); [U]::rest(1.0)
+[U]::to(683, 455, 0.4); [U]::click(); [U]::rest(1.3)
 mark end
 Start-Sleep 1
 $rec.StandardInput.Write('q'); $rec.WaitForExit()
-shot narrow
+Get-Process SystemProperties* -ErrorAction Ignore | Stop-Process -Force
 [U]::place('DockDesk', 570, 216, 780, 600); [U]::rest(1)
-[U]::to(640, 370, 0.1); [U]::click(); [U]::to(1400, 900, 0.1); [U]::rest(1.2); shot looks
-[U]::to(640, 490, 0.1); [U]::click(); [U]::to(1400, 900, 0.1); [U]::rest(1.2); shot about
+[U]::to(640, 410, 0.1); [U]::click(); [U]::to(1400, 900, 0.1); [U]::rest(1.2); shot looks
 [U]::to(1326, 238, 0.1); [U]::click(); [U]::rest(1)
-Start-Process notepad; Start-Process mspaint -ErrorAction Ignore; Start-Process msedge 'about:blank' -ErrorAction Ignore; Start-Sleep 8
-(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
-Start-Process app/DockDesk.exe --tasks; [U]::rest(6); shot tasks
+[U]::to(1238, 414, 0.2); [U]::right(); [U]::rest(1); [U]::to(1290, 470, 0.2); [U]::rest(1); shot menu

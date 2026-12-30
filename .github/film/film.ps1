@@ -77,6 +77,7 @@ Get-ChildItem $ico -Filter *.ico | ForEach-Object {
 }
 [U]::wall((Resolve-Path .github/film/wall.jpg).Path)
 [U]::bar($false)
+Get-Process SystemProperties* -ErrorAction Ignore | Stop-Process -Force
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $k = { param($names) @($names | ForEach-Object { "$desk\$_.lnk" }) }
 $conf = @{
