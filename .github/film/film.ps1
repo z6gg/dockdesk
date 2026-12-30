@@ -1,3 +1,4 @@
+param($play = 'scenes')
 $ErrorActionPreference = 'Stop'
 $slow = 4
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms @'
@@ -103,7 +104,7 @@ Start-Sleep 3
 $marks += "{0:0.000} flash" -f [U]::flash()
 Start-Sleep 1
 [U]::dark()
-try { . ./.github/film/scenes.ps1 } finally {
+try { . ./.github/film/$play.ps1 } finally {
     if (!$rec.HasExited) { $rec.StandardInput.Write('q'); $rec.WaitForExit() }
     [IO.File]::WriteAllText("$pwd\film\path.txt", [U]::trail())
     [IO.File]::WriteAllLines("$pwd\film\marks.txt", $marks)

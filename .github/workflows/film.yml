@@ -1,7 +1,12 @@
 # Films the app on a clean PC, for the README. It has no graphics card, so everything runs slower and the film is sped up again
 name: film
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      scenes:
+        description: what to play, films for the README or a test
+        default: scenes
 
 jobs:
   film:
@@ -18,7 +23,7 @@ jobs:
           gh run download $id -n DockDesk -D app
           choco install ffmpeg -y --no-progress | Out-Null
           python -m pip install -q pillow
-      - run: ./.github/film/film.ps1
+      - run: ./.github/film/film.ps1 ${{ inputs.scenes }}
         shell: powershell
       - uses: actions/upload-artifact@v4
         if: always()
