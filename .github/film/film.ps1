@@ -70,10 +70,10 @@ Get-ChildItem $ico -Filter *.ico | ForEach-Object {
 $k = { param($names) @($names | ForEach-Object { "$desk\$_.lnk" }) }
 $conf = @{
     docks = @(
-        @{ pos = @(690, 330); cols = 6; rows = 2; title = 'Desktop'; tabs_on = $true; tab = 0; tabs = @(
+        @{ pos = @(704, 290); cols = 6; rows = 2; title = 'Desktop'; tabs_on = $true; tab = 0; tabs = @(
                 @{ name = 'Apps'; items = & $k @('Mail', 'Calendar', 'Messages', 'Browser', 'Maps', 'Weather', 'Notes', 'Photos', 'Camera', 'Cloud', 'Clock', 'Calculator') },
-                @{ name = 'Play'; items = & $k @('Games', 'Movies', 'Books', 'Paint') }) },
-        @{ pos = @(860, 760); cols = 3; rows = 1; title = 'Dock 2'; tabs = @(@{ name = 'Main'; items = & $k @('Music', 'Terminal') }) })
+                @{ name = 'Play'; items = & $k @('Games', 'Movies', 'Paint') }) },
+        @{ pos = @(786, 690); cols = 4; rows = 1; title = 'Dock 2'; tabs = @(@{ name = 'Favorites'; items = & $k @('Music', 'Terminal', 'Books') }) })
     mode = 2; radius = 24; labels = $true; intro = $true; delay = 0; updates = $false; shadow = 0.3; icon = 56
 }
 New-Item -ItemType Directory "$env:APPDATA\DockDesk" -Force | Out-Null
