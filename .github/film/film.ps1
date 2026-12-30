@@ -20,6 +20,17 @@ public static class U {
     [DllImport("user32")] static extern int GetWindowRgnBox(IntPtr h, out R r);
     public struct R { public int a, b, c, d; }
     public static double slow = 1, x = 960, y = 900;
+    // where the mouse was and when, it's drawn into the film afterwards
+    public static System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+    static StringBuilder path = new StringBuilder(); static int held = 0;
+    static void note() { path.AppendLine(clock.Elapsed.TotalSeconds.ToString("0.000") + " " + x.ToString("0.0") + " " + y.ToString("0.0") + " " + held); }
+    public static string trail() { return path.ToString(); }
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+    public static void place(string n, int x, int y, int w, int t) { SetWindowPos(FindWindow("DockDeskWindow", n), IntPtr.Zero, x, y, w, t, 0x14); }
+    static System.Windows.Forms.Form lamp;
+    // a white square in the corner, to find the same moment in the film
+    public static double flash() { lamp = new System.Windows.Forms.Form { FormBorderStyle = 0, BackColor = Color.White, TopMost = true, ShowInTaskbar = false, StartPosition = 0, Bounds = new Rectangle(0, 0, 120, 120) }; lamp.Show(); lamp.Refresh(); return clock.Elapsed.TotalSeconds; }
+    public static void dark() { lamp.Close(); }
     public static void wall(string p) { SystemParametersInfo(20, 0, p, 3); }
     public static void bar(bool on) { ShowWindow(FindWindow("Shell_TrayWnd", null), on ? 5 : 0); }
     public static string windows() {
@@ -37,12 +48,12 @@ public static class U {
         double ax = x, ay = y; var w = System.Diagnostics.Stopwatch.StartNew(); s *= slow;
         for (;;) {
             double k = Math.Min(1, w.Elapsed.TotalSeconds / s), e = k * k * k * (k * (k * 6 - 15) + 10);
-            x = ax + (nx - ax) * e; y = ay + (ny - ay) * e; SetCursorPos((int)Math.Round(x), (int)Math.Round(y));
+            x = ax + (nx - ax) * e; y = ay + (ny - ay) * e; SetCursorPos((int)Math.Round(x), (int)Math.Round(y)); note();
             if (k >= 1) return; Thread.Sleep(5);
         }
     }
-    public static void down() { mouse_event(2, 0, 0, 0, IntPtr.Zero); }
-    public static void up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+    public static void down() { note(); held = 1; note(); mouse_event(2, 0, 0, 0, IntPtr.Zero); }
+    public static void up() { note(); held = 0; note(); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
     public static void click() { down(); rest(.07); up(); }
     public static void right() { mouse_event(8, 0, 0, 0, IntPtr.Zero); rest(.07); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
     public static void wheel(int n) { mouse_event(0x800, 0, 0, n * 120, IntPtr.Zero); }
@@ -83,10 +94,17 @@ $env:DOCKDESK_SLOW = "$slow"
 $ff = New-Object Diagnostics.ProcessStartInfo 'ffmpeg', "-v error -y -f gdigrab -framerate $(60 / $slow) -i desktop -c:v libx264 -preset ultrafast -crf 8 -pix_fmt yuv444p film/raw.mkv"
 $ff.UseShellExecute = $false; $ff.RedirectStandardInput = $true
 $rec = [Diagnostics.Process]::Start($ff)
-$t0 = [Diagnostics.Stopwatch]::StartNew()
-function mark($n) { "{0:0.00} {1}" -f $t0.Elapsed.TotalSeconds, $n | Tee-Object film/marks.txt -Append }
+[U]::clock.Start()
+$marks = @()
+function mark($n) { $script:marks += "{0:0.000} {1}" -f [U]::clock.Elapsed.TotalSeconds, $n }
+function shot($n) { [U]::shot("$pwd\film\$n.png") }
+Start-Sleep 3
+$marks += "{0:0.000} flash" -f [U]::flash()
+Start-Sleep 1
+[U]::dark()
 try { . ./.github/film/scenes.ps1 } finally {
-    $rec.StandardInput.Write('q'); $rec.WaitForExit()
-    [U]::windows() | Set-Content film/windows.txt
+    if (!$rec.HasExited) { $rec.StandardInput.Write('q'); $rec.WaitForExit() }
+    [IO.File]::WriteAllText("$pwd\film\path.txt", [U]::trail())
+    [IO.File]::WriteAllLines("$pwd\film\marks.txt", $marks)
     Copy-Item "$env:APPDATA\DockDesk\*" film -ErrorAction Ignore
 }
