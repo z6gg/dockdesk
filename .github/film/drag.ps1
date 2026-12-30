@@ -13,6 +13,13 @@ foreach ($n in 'report.txt', 'budget.txt', 'link') {
             $d.SetData('UniformResourceLocatorW', (New-Object IO.MemoryStream (, $u)))
             $d.SetData('UniformResourceLocator', (New-Object IO.MemoryStream (, [Text.Encoding]::ASCII.GetBytes("https://example.com/`0"))))
             $d.SetText('https://example.com/')
+            # a browser names the shortcut it offers, without that the desktop makes nothing of it
+            $g = New-Object byte[] 596
+            $g[0] = 1
+            $name = [Text.Encoding]::Unicode.GetBytes('Example.url')
+            [Array]::Copy($name, 0, $g, 76, $name.Length)
+            $d.SetData('FileGroupDescriptorW', (New-Object IO.MemoryStream (, $g)))
+            $d.SetData('FileContents', (New-Object IO.MemoryStream (, [Text.Encoding]::ASCII.GetBytes("[InternetShortcut]`r`nURL=https://example.com/`r`n"))))
         } else { $l = New-Object Collections.Specialized.StringCollection; [void]$l.Add($this.Tag); $d.SetFileDropList($l) }
         [void]$this.DoDragDrop($d, 'Copy, Link, Move')
     })
