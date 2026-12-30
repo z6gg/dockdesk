@@ -8,7 +8,7 @@
 - **A switch for shaking.** Settings > Dock > Icons turns off that a shaken dock drops its icons.
 
 ### Better
-- **Add Items looks like the settings.** With pages on the left and a search through everything at once.
+- **Add Items looks like the settings.** It has pages on the left and a search through everything at once.
 - **What you drop on a dock always lands in that dock.** Wherever it comes from: links and apps too, files dropped on another icon, and icons that are in another dock already.
 
 ## 1.0.0
