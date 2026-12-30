@@ -43,7 +43,7 @@ struct Drop {
     data: RefCell<Option<IDataObject>>,
     to: RefCell<Option<IDropTarget>>,
     key: RefCell<Option<String>>,
-    // the paths of it all, and with desktop mode on the icons of the desktop they are
+    // the paths of it all, and the icons of the desktop they are, when all of them are
     paths: RefCell<Vec<String>>,
     icons: RefCell<Vec<String>>,
 }
@@ -66,10 +66,9 @@ fn paths(d: &IDataObject) -> Vec<String> {
     }
 }
 
-// a folder or a program takes files itself
+// a folder and the recycle bin take files themselves, anything else is for the dock
 fn takes(k: &str) -> bool {
-    let low = k.to_lowercase();
-    crate::cfg::gid(k).is_none() && (k.starts_with("::") || std::path::Path::new(k).is_dir() || low.ends_with(".exe") || low.ends_with(".lnk"))
+    crate::cfg::gid(k).is_none() && (k.starts_with("::") || std::path::Path::new(k).is_dir())
 }
 
 // anything else means the desktop
@@ -155,7 +154,7 @@ impl IDropTarget_Impl for Drop_Impl {
         *self.data.borrow_mut() = data.cloned();
         let l = data.as_ref().map_or(vec![], paths);
         let own = |cx: &mut crate::Cx, _: &mut crate::dock::Dock| -> Option<Vec<String>> {
-            if !cx.cfg.desk || l.is_empty() {
+            if l.is_empty() {
                 return None;
             }
             l.iter().map(|p| cx.ents.iter().find(|e| e.key.eq_ignore_ascii_case(p)).map(|e| e.key.clone())).collect()
@@ -197,8 +196,10 @@ impl IDropTarget_Impl for Drop_Impl {
             return Ok(());
         }
         if self.key.borrow().as_deref().is_none_or(|k| !takes(k)) {
-            let names = self.paths.borrow().iter().filter_map(|p| Some(std::path::Path::new(p).file_name()?.to_string_lossy().into_owned())).collect();
-            crate::with(self.h, |cx, _| cx.out.push(crate::Cmd::Want(names, h, pt.x, pt.y)));
+            let mut names: Vec<String> = self.paths.borrow().iter().filter_map(|p| Some(std::path::Path::new(p).file_name()?.to_string_lossy().into_owned())).collect();
+            // links, apps and what gets another name on the way: whatever turns up now
+            names.push(String::new());
+            crate::with(self.h, |cx, _| cx.out.push(crate::Cmd::Want(names, h, Some((pt.x, pt.y)))));
         }
         let to = self.to.borrow_mut().take();
         if let (Some(t), Some(d)) = (to, data.as_ref()) {

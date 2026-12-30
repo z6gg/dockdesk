@@ -331,32 +331,17 @@ impl Settings {
             }
             let y0 = a.y + mix(50.0, 6.0, slim);
             let seek = !find.trim().is_empty();
-            let at = u.ease(id("page"), page as f32, 24.0);
-            let shown = u.ease(id("page on"), !seek as u8 as f32, 26.0);
-            g.fill(r(10.0, y0 + at * 40.0, sw - 16.0, 36.0), 9.0, alpha(p.sel, shown));
-            for (i, (n, ic)) in PAGES.iter().enumerate() {
-                let b = r(10.0, y0 + i as f32 * 40.0, sw - 16.0, 36.0);
-                let key = id("page") + 1 + i as u64;
-                if u.click(key, b) && (page != i || seek) {
-                    page = i;
-                    turn = 0.0;
-                    (tab, swap) = ("", 1.0);
-                    // the marked tab starts out where it belongs
-                    [id("tab x"), id("tab y")].map(|k| u.jump(k, 0.0));
-                    scroll = 0.0;
-                    wheel = 0;
-                    find.clear();
-                    (u.focus, u.edit) = (0, None);
-                    u.jump(id("scroll"), 0.0);
-                }
-                let on = (1.0 - (at - i as f32).abs().min(1.0)) * shown;
-                let o = u.over(b) as u8 as f32;
-                let o = u.ease(key, o, 30.0);
-                // never both the highlight and the selection
-                g.fill(b, 9.0, alpha(p.hover, o * (1.0 - on)));
-                let ink = if look.acc_on { [0, 1, 2, 3].map(|j| mix(p.text[j], p.acc[j], on)) } else { p.text };
-                g.glyph(ic, r(b.x + 2.0, b.y, 36.0, b.h), 15.0, alpha(ink, 0.65 + 0.35 * on));
-                g.text(n, r(b.x + 40.0, b.y, (b.w - 44.0).max(0.0), b.h), 13.5, 500, alpha(p.text, (0.72 + 0.28 * on) * (1.0 - slim)), Al::L);
+            if let Some(i) = u.nav(&g, p, look.acc_on, &PAGES, page, seek, r(10.0, y0, sw - 16.0, 0.0), slim) {
+                page = i;
+                turn = 0.0;
+                (tab, swap) = ("", 1.0);
+                // the marked tab starts out where it belongs
+                [id("tab x"), id("tab y")].map(|k| u.jump(k, 0.0));
+                scroll = 0.0;
+                wheel = 0;
+                find.clear();
+                (u.focus, u.edit) = (0, None);
+                u.jump(id("scroll"), 0.0);
             }
 
             if let Some(n) = &upd.new {
@@ -462,6 +447,7 @@ impl Settings {
                             let on = !c.labels;
                             k.toggle_if("Show An Icon's Name When Pointing At It", if on { "" } else { "The names are already under the icons" }, &mut c.tips, on);
                             k.toggle("Open With A Single Click", "", &mut c.single);
+                            k.toggle("Shake The Icons Loose", "Shake a dock hard enough and its icons fall down. A click puts them back", &mut c.shake);
                         }
                     }
                     1 => {
@@ -716,11 +702,12 @@ impl Settings {
                             }
                         }
                         k.toggle("Check For Updates Automatically", "Once a day. Nothing is installed without asking", &mut c.updates);
-                        for (t, sub, to) in [
-                            ("What's New", "The changes in every version", "/releases"),
-                            ("Source Code", "Free and open, under the GNU GPL v3", ""),
-                            ("Report A Problem", "Or ask for something that's missing", "/issues"),
-                        ] {
+                        if k.button("What's New", "The changes in this version", "Open") {
+                            out.push(Cmd::Changes(String::new()));
+                        }
+                        for (t, sub, to) in
+                            [("Source Code", "Free and open, under the GNU GPL v3", ""), ("Report A Problem", "Or ask for something that's missing", "/issues")]
+                        {
                             if k.button(t, sub, "Open") {
                                 out.push(Cmd::Web(format!("{}{to}", update::HOME)));
                             }

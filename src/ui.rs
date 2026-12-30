@@ -490,6 +490,30 @@ impl Ui {
         c
     }
 
+    // the pages of a window, on its left; what was clicked
+    pub fn nav(&mut self, g: &Gfx, p: &Pal, tint: bool, pages: &[(&str, &str)], page: usize, seek: bool, a: R, slim: f32) -> Option<usize> {
+        let mut out = None;
+        let at = self.ease(id("page"), page as f32, 24.0);
+        let shown = self.ease(id("page on"), !seek as u8 as f32, 26.0);
+        g.fill(r(a.x, a.y + at * 40.0, a.w, 36.0), 9.0, alpha(p.sel, shown));
+        for (i, (n, ic)) in pages.iter().enumerate() {
+            let b = r(a.x, a.y + i as f32 * 40.0, a.w, 36.0);
+            let key = id("page") + 1 + i as u64;
+            if self.click(key, b) && (page != i || seek) {
+                out = Some(i);
+            }
+            let on = (1.0 - (at - i as f32).abs().min(1.0)) * shown;
+            let o = self.over(b) as u8 as f32;
+            let o = self.ease(key, o, 30.0);
+            // never both the highlight and the selection
+            g.fill(b, 9.0, alpha(p.hover, o * (1.0 - on)));
+            let ink = if tint { [0, 1, 2, 3].map(|j| mix(p.text[j], p.acc[j], on)) } else { p.text };
+            g.glyph(ic, r(b.x + 2.0, b.y, 36.0, b.h), 15.0, alpha(ink, 0.65 + 0.35 * on));
+            g.text(n, r(b.x + 40.0, b.y, (b.w - 44.0).max(0.0), b.h), 13.5, 500, alpha(p.text, (0.72 + 0.28 * on) * (1.0 - slim)), Al::L);
+        }
+        out
+    }
+
     // the one that's meant to be pressed
     pub fn main_button(&mut self, g: &Gfx, p: &Pal, key: u64, a: R, t: &str) -> bool {
         let c = self.click(key, a);

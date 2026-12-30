@@ -47,7 +47,7 @@ Point at a dock and type. Enter opens the first match.
 <td valign="top">
 <img src="docs/shake.webp" alt="A dock is shaken, its icons fall down and pile up, and a click puts them back">
 <h3>Shake it</h3>
-Shake a dock hard enough and its icons come loose. A click tidies them up.
+Shake a dock hard enough and its icons come loose. A click tidies them up, and a switch turns it off.
 </td>
 </tr>
 <tr>
@@ -96,6 +96,7 @@ Neither needs administrator rights. DockDesk is made for Windows 11 and also sta
 | Rename, add docks and tabs, change the style | Right-click an empty spot |
 | Do something with a file | Right-click its icon |
 | Move an icon to another dock | Drag it there |
+| Add an app, a file or a folder | Drop it on the dock, or right-click an empty spot and choose **Add Items** |
 | Open the settings | Click the icon beside the clock, or start DockDesk again |
 
 It starts with Windows by itself. You can turn that off in **Settings > System**.

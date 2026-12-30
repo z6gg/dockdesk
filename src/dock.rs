@@ -1470,7 +1470,7 @@ impl Dock {
             Grab::Move { ox, oy } => {
                 let (x, y) = (mx - *ox, my - *oy);
                 self.carry(cx, x, y);
-                if self.shake.add(mx, my) && self.fall.is_none() {
+                if self.shake.add(mx, my) && cx.cfg.shake && self.fall.is_none() {
                     self.spill(cx);
                 }
             }

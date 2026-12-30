@@ -81,7 +81,7 @@ impl Win {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
         }
         let surf = cx.g.surf(hwnd, w as u32, h as u32, true)?;
-        let logo = if title == "DockDesk" { crate::desk::logo(&cx.g, (LOGO * s).round() as i32) } else { None };
+        let logo = if title == "DockDesk" || kind == crate::PICK { crate::desk::logo(&cx.g, (LOGO * s).round() as i32) } else { None };
         Ok(Self {
             surf,
             s,

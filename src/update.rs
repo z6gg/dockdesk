@@ -47,7 +47,7 @@ pub fn ver() -> String {
     std::env::var("DOCKDESK_VER").ok().filter(|_| crate::quiet()).unwrap_or(env!("CARGO_PKG_VERSION").into())
 }
 
-fn newer(a: &str, b: &str) -> bool {
+pub fn newer(a: &str, b: &str) -> bool {
     let n = |s: &str| -> Vec<u32> { s.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
     n(a) > n(b)
 }
@@ -94,6 +94,34 @@ fn get(url: &str, mut seen: impl FnMut(usize)) -> Option<Vec<u8>> {
             seen(out.len());
         }
     }
+}
+
+// a line of the changelog
+pub enum Line {
+    Ver(String),
+    Part(String),
+    // its bold start, and the rest
+    Item(String, String),
+}
+
+// everything after that version, or just this one
+pub fn changes(was: &str) -> Vec<Line> {
+    let (me, mut on, mut out) = (ver(), false, vec![]);
+    for l in include_str!("../CHANGELOG.md").lines().map(str::trim) {
+        if let Some(v) = l.strip_prefix("## ") {
+            on = v == me || !was.is_empty() && newer(v, was) && newer(&me, v);
+            if on {
+                out.push(Line::Ver(v.into()));
+            }
+        } else if !on {
+        } else if let Some(t) = l.strip_prefix("### ") {
+            out.push(Line::Part(t.into()));
+        } else if let Some(t) = l.strip_prefix("- ") {
+            let (a, b) = t.strip_prefix("**").and_then(|b| b.split_once("**")).unwrap_or(("", t));
+            out.push(Line::Item(a.trim_end_matches('.').into(), b.trim().into()));
+        }
+    }
+    out
 }
 
 // the lines of the list, only their bold start when they have one

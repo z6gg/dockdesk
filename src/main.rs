@@ -78,6 +78,7 @@ const T_MODAL: usize = 6;
 const T_WATCH: usize = 7;
 const T_CHECK: usize = 8;
 const T_NEWS: usize = 9;
+const T_CHANGES: usize = 10;
 
 const HOUR: u32 = 3_600_000;
 
@@ -118,7 +119,16 @@ pub enum Cmd {
     Land(String, isize, isize, i32, i32),
     // icons of the desktop, and files that will be on it in a moment
     Take(Vec<String>, isize, i32, i32),
-    Want(Vec<String>, isize, i32, i32),
+    // no name: whatever is new there in the next few seconds
+    Want(Vec<String>, isize, Option<(i32, i32)>),
+    // files, folders or apps of this PC that get a shortcut in that dock
+    Fetch(Vec<String>, usize),
+    // into that dock, out of the one it's in
+    Bring(String, usize),
+    // asks which ones; folders or files
+    Browse(bool, usize),
+    // what's new since that version
+    Changes(String),
     // from a dock to that place on the desktop
     Back(String, isize, i32, i32),
     Pick,
@@ -155,6 +165,8 @@ pub struct Cx {
     pub wall_was: Option<Back>,
     pub wall_t: f32,
     pub ents: Vec<Ent>,
+    // all there is in the Start menu, while something can be picked from it
+    pub apps: Vec<Ent>,
     pub pics: HashMap<String, (ID2D1Bitmap1, u32)>,
     asked: HashSet<(String, u32)>,
     jobs: Sender<Job>,
@@ -210,7 +222,7 @@ struct App {
     // the mode the docks are in, to notice when it's changed
     desk: bool,
     // names of files dropped on a dock, that dock, where, and when
-    wants: Vec<(String, isize, (i32, i32), Instant)>,
+    wants: Vec<(String, isize, Option<(i32, i32)>, Instant)>,
     quit: bool,
 }
 
@@ -674,21 +686,46 @@ impl App {
     }
 
     // files that were dropped on a dock go to that one once they're on the desktop
-    fn wanted(&mut self) {
-        self.wants.retain(|w| w.3.elapsed().as_secs() < 600);
-        for (name, h, at, _) in std::mem::take(&mut self.wants) {
-            let cx = &mut self.cx;
-            let e = cx.ents.iter().find(|e| e.key.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case(&name))).map(|e| e.key.clone());
-            let i = self.docks.iter().position(|d| d.surf.h.0 as isize == h);
-            match (e, i) {
-                (Some(k), Some(i)) if !(0..cx.cfg.docks.len()).any(|i| cx.cfg.dock(i).has(&k)) => {
-                    cx.cfg.turn(i);
-                    self.docks[i].land(cx, &k, Some(at));
-                    cx.dirty = true;
-                }
-                (None, Some(_)) => self.wants.push((name, h, at, Instant::now())),
-                _ => {}
+    fn wanted(&mut self, mut fresh: Vec<String>) {
+        self.wants.retain(|w| w.3.elapsed().as_secs() < if w.0.is_empty() { 15 } else { 600 });
+        let file = |k: &str| k.rsplit('\\').next().unwrap_or("").to_lowercase();
+        let mut rest = None;
+        for w in std::mem::take(&mut self.wants) {
+            let Some(i) = self.dock_of(w.1) else { continue };
+            if w.0.is_empty() {
+                rest = Some((i, w.2));
+                self.wants.push(w);
+                continue;
             }
+            let name = w.0.to_lowercase();
+            let stem = name.rsplit_once('.').map_or(name.as_str(), |s| s.0);
+            // Windows calls the second one "name (2)"
+            let k = fresh.iter().find(|k| file(k) == name).or_else(|| fresh.iter().find(|k| file(k).starts_with(stem))).cloned();
+            let k = k.or_else(|| self.cx.ents.iter().find(|e| file(&e.key) == name).map(|e| e.key.clone()));
+            match k {
+                Some(k) => {
+                    fresh.retain(|f| *f != k);
+                    self.bring(&k, i, w.2);
+                }
+                _ => self.wants.push(w),
+            }
+        }
+        if let Some((i, at)) = rest {
+            for k in fresh {
+                self.bring(&k, i, at);
+            }
+        }
+    }
+
+    // into that dock, out of the one it's in
+    fn bring(&mut self, k: &str, i: usize, at: Option<(i32, i32)>) {
+        let c = &self.cx.cfg;
+        if i >= c.docks.len() || c.dock(i).has(k) {
+            return;
+        }
+        match (0..c.docks.len()).find(|j| c.dock(*j).has(k)) {
+            Some(j) => self.to_dock(k, j, i, at),
+            _ => self.put(k, i, true, at),
         }
     }
 
@@ -1104,10 +1141,17 @@ impl App {
                         }
                     }
                     // not over a game or a film
-                    T_NEWS if !quiet() && unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s != QUNS_ACCEPTS_NOTIFICATIONS && s != QUNS_QUIET_TIME) => {
-                        self.after(T_NEWS, HOUR / 6)
+                    T_NEWS | T_CHANGES
+                        if !quiet() && unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s != QUNS_ACCEPTS_NOTIFICATIONS && s != QUNS_QUIET_TIME) =>
+                    {
+                        self.after(e.w, HOUR / 6)
                     }
                     T_NEWS => self.cx.out.push(Cmd::News),
+                    T_CHANGES => {
+                        let was = std::mem::replace(&mut self.cx.cfg.seen, update::ver());
+                        self.cx.dirty = true;
+                        self.cx.out.push(Cmd::Changes(was));
+                    }
                     T_WATCH => {
                         let mut any = false;
                         for i in 0..self.docks.len() {
@@ -1133,7 +1177,21 @@ impl App {
 
     fn got(&mut self, m: Msg) {
         match m {
+            Msg::Apps(l) => {
+                self.cx.apps = l;
+                self.live[4] = true;
+            }
+            Msg::Fetch(l, h) => {
+                if let Some(i) = self.dock_of(h).filter(|_| !l.is_empty()) {
+                    self.cx.out.push(Cmd::Fetch(l, i));
+                }
+            }
+            Msg::Want(l, h) => {
+                self.cx.out.push(Cmd::Want(l, h, None));
+                self.after(T_LIST, 60);
+            }
             Msg::List(l) => {
+                let fresh = l.iter().filter(|e| self.listed && !self.cx.ents.iter().any(|x| x.key == e.key)).map(|e| e.key.clone()).collect();
                 for e in &l {
                     if !self.cx.ents.iter().any(|x| x.key == e.key) {
                         // the file behind a name can be another one now
@@ -1141,7 +1199,7 @@ impl App {
                     }
                 }
                 self.cx.ents = l;
-                self.wanted();
+                self.wanted(fresh);
                 self.sync();
                 if !self.listed {
                     self.listed = true;
@@ -1325,10 +1383,46 @@ impl App {
             Cmd::Put(k, i, on) => self.put(&k, i, on, None),
             Cmd::Take(l, h, x, y) => {
                 if let Some(i) = self.dock_of(h) {
-                    l.iter().for_each(|k| self.put(k, i, true, Some((x, y))));
+                    l.iter().for_each(|k| self.bring(k, i, Some((x, y))));
                 }
             }
-            Cmd::Want(l, h, x, y) => self.wants.extend(l.into_iter().map(|n| (n, h, (x, y), Instant::now()))),
+            Cmd::Want(l, h, at) => self.wants.extend(l.into_iter().map(|n| (n, h, at, Instant::now()))),
+            Cmd::Bring(k, i) => self.bring(&k, i, None),
+            Cmd::Fetch(l, i) => {
+                let Some(h) = self.docks.get(i).map(|d| d.surf.h.0 as isize) else { return };
+                let tx = self.tx.clone();
+                desk::go(move || {
+                    let l = desk::spots(&l);
+                    let names = l.iter().filter_map(|s| Some(s.1.file_name()?.to_string_lossy().into_owned())).collect();
+                    l.iter().for_each(|(k, to)| desk::shortcut(k, to));
+                    let _ = tx.send(Msg::Want(names, h));
+                    wake();
+                });
+            }
+            Cmd::Browse(folders, i) => {
+                let (Some(h), Some(own)) = (self.docks.get(i).map(|d| d.surf.h.0 as isize), self.pick.as_ref().map(|p| p.win.surf.h.0 as isize)) else { return };
+                let tx = self.tx.clone();
+                desk::go(move || {
+                    let _ = tx.send(Msg::Fetch(desk::browse(own, folders), h));
+                    wake();
+                });
+            }
+            Cmd::Changes(was) => {
+                if let Some(n) = self.news.take() {
+                    unsafe {
+                        let _ = DestroyWindow(n.win.surf.h);
+                    }
+                }
+                match News::changes(cx, &was) {
+                    Ok(n) => {
+                        self.live[5] = true;
+                        let n = self.news.insert(n);
+                        n.frame(cx, 0.016);
+                        n.win.show(false);
+                    }
+                    Err(e) => log(&format!("changes: {e}")),
+                }
+            }
             Cmd::Back(k, h, x, y) => {
                 if let Some(i) = self.dock_of(h) {
                     self.put(&k, i, false, None);
@@ -1377,6 +1471,11 @@ impl App {
                 let Some(n) = &cx.up.new else { return };
                 cx.cfg.told = n.ver.clone();
                 cx.dirty = true;
+                if self.news.as_ref().is_some_and(|n| n.old()) {
+                    unsafe {
+                        let _ = DestroyWindow(self.news.take().unwrap().win.surf.h);
+                    }
+                }
                 if self.news.is_none() {
                     match News::new(cx) {
                         Ok(n) => self.news = Some(n),
@@ -1399,6 +1498,8 @@ impl App {
             }),
             Cmd::PickDone => {
                 if let Some(p) = self.pick.take() {
+                    cx.apps.clear();
+                    cx.pics.retain(|k, _| !k.starts_with(desk::APPS));
                     unsafe {
                         let _ = DestroyWindow(p.win.surf.h);
                     }
@@ -1671,7 +1772,11 @@ fn start() -> Result<()> {
         std::thread::sleep(Duration::from_millis(250));
     }
     let first = !cfg::dir().join("config.json").exists();
-    let cfg = Cfg::load();
+    let mut cfg = Cfg::load();
+    if first {
+        cfg.seen = update::ver();
+    }
+    let updated = cfg.seen.is_empty() || update::newer(&update::ver(), &cfg.seen);
     if first || cfg.auto && desk::strayed() {
         desk::autostart(cfg.auto);
     }
@@ -1700,6 +1805,7 @@ fn start() -> Result<()> {
         wall_was: None,
         wall_t: 1.0,
         ents: vec![],
+        apps: vec![],
         pics: HashMap::new(),
         asked: HashSet::new(),
         jobs,
@@ -1749,6 +1855,9 @@ fn start() -> Result<()> {
     }
     let wait = if age() < 150.0 && app.cx.cfg.intro { app.cx.cfg.delay * 1000.0 } else { 150.0 };
     app.after(T_START, wait.max(10.0) as u32);
+    if updated {
+        app.after(T_CHANGES, wait as u32 + 3000);
+    }
     if !quiet() || std::env::var("DOCKDESK_VER").is_ok() {
         app.after(T_CHECK, wait as u32 + if quiet() { 1000 } else { 15_000 });
     }

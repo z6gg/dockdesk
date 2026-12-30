@@ -270,6 +270,10 @@ pub struct Cfg {
     // looks for updates by itself, and the version it has told about
     pub updates: bool,
     pub told: String,
+    // the version that ran last, to show what's new after an update
+    pub seen: String,
+    // shaking a dock makes its icons fall
+    pub shake: bool,
     pub intro: bool,
     // which animation it comes in with
     pub kind: usize,
@@ -322,6 +326,8 @@ impl Default for Cfg {
             auto: true,
             updates: true,
             told: String::new(),
+            seen: String::new(),
+            shake: true,
             intro: true,
             kind: 0,
             delay: 3.0,

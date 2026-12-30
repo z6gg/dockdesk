@@ -384,6 +384,7 @@ pub struct Ent {
 }
 
 pub enum Job {
+    Apps,
     List(Vec<String>),
     Icon(String, u32),
     // what the one in use was made from
@@ -391,6 +392,10 @@ pub enum Job {
 }
 
 pub enum Msg {
+    Apps(Vec<Ent>),
+    // files from anywhere on this PC, for the dock with that window
+    Fetch(Vec<String>, isize),
+    Want(Vec<String>, isize),
     List(Vec<Ent>),
     Icon(String, u32, u32, u32, Vec<u8>),
     Wall(Box<Wall>),
@@ -608,6 +613,7 @@ pub fn worker(out: Sender<Msg>) -> Sender<Job> {
         while let Ok(j) = rx.recv() {
             let m = match j {
                 Job::List(tucked) => Msg::List(scan(&tucked)),
+                Job::Apps => Msg::Apps(apps()),
                 Job::Wall(was) => match wall_load(&was) {
                     Ok(w) => Msg::Wall(Box::new(w)),
                     Err(e) if e.code() == LATER => Msg::Later,
@@ -894,6 +900,99 @@ pub fn rename(from: String, to: String) {
         op(FO_RENAME, &from, &to);
         crate::post(crate::WM_LIST, 0, 0);
     });
+}
+
+// every app in the Start menu
+fn apps() -> Vec<Ent> {
+    let all = || -> Result<Vec<Ent>> {
+        unsafe {
+            let e: IEnumShellItems = item("shell:AppsFolder")?.BindToHandler(None::<&IBindCtx>, &BHID_EnumItems)?;
+            let mut out = vec![];
+            let mut one = [None];
+            while e.Next(&mut one, None).is_ok() {
+                let Some(i) = one[0].take() else { break };
+                if let (Ok(k), Ok(n)) = (i.GetDisplayName(SIGDN_PARENTRELATIVEPARSING), i.GetDisplayName(SIGDN_NORMALDISPLAY)) {
+                    out.push(Ent { key: format!("{APPS}{}", take(k)), name: take(n) });
+                }
+            }
+            Ok(out)
+        }
+    };
+    let mut l = all().unwrap_or_default();
+    l.sort_by_key(|e| e.name.to_lowercase());
+    l.dedup_by(|a, b| a.name == b.name);
+    l
+}
+pub const APPS: &str = "shell:AppsFolder\\";
+
+// asks for files, or for folders
+pub fn browse(h: isize, folders: bool) -> Vec<String> {
+    let ask = || -> Result<Vec<String>> {
+        unsafe {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let how = d.GetOptions()? | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_NODEREFERENCELINKS;
+            d.SetOptions(if folders { how | FOS_PICKFOLDERS } else { how })?;
+            d.SetTitle(if folders { w!("Add A Folder To The Dock") } else { w!("Add Files To The Dock") })?;
+            d.SetOkButtonLabel(w!("Add"))?;
+            d.Show(Some(HWND(h as _)))?;
+            let l = d.GetResults()?;
+            Ok((0..l.GetCount()?).filter_map(|i| l.GetItemAt(i).and_then(|i| i.GetDisplayName(SIGDN_FILESYSPATH)).ok()).map(|p| take(p)).collect())
+        }
+    };
+    ask().unwrap_or_default()
+}
+
+// where each of them goes on the desktop: what's there already stays, the rest gets a shortcut
+pub fn spots(l: &[String]) -> Vec<(String, PathBuf)> {
+    let (d, all) = (folder(&FOLDERID_Desktop), folder(&FOLDERID_PublicDesktop));
+    let mut out: Vec<(String, PathBuf)> = vec![];
+    for k in l {
+        let p = Path::new(k);
+        if p.parent().is_some_and(|q| q == d || q == all) {
+            out.push((k.clone(), p.into()));
+            continue;
+        }
+        let ext = p.extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase());
+        let own = !k.starts_with(APPS);
+        let name = match p.file_stem() {
+            Some(s) if own && !p.is_dir() => s.to_string_lossy().into_owned(),
+            _ => names(k).unwrap_or("Shortcut".into()),
+        };
+        let name: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) { ' ' } else { c }).collect();
+        let ext = if own && ext == "url" { "url" } else { "lnk" };
+        let to = (1..999).map(|i| d.join(if i == 1 { format!("{}.{ext}", name.trim()) } else { format!("{} ({i}).{ext}", name.trim()) }));
+        if let Some(to) = to.into_iter().find(|t| !t.exists() && !out.iter().any(|o| o.1 == *t)) {
+            out.push((k.clone(), to));
+        }
+    }
+    out
+}
+
+pub fn shortcut(k: &str, to: &Path) {
+    let make = || -> Result<()> {
+        let p = Path::new(k);
+        if p == to {
+            return Ok(());
+        }
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url")) && p.is_file() {
+            return std::fs::copy(p, to).map(|_| ()).map_err(|e| e.into());
+        }
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let mut id: *mut ITEMIDLIST = std::ptr::null_mut();
+            SHParseDisplayName(&HSTRING::from(k), None::<&IBindCtx>, &mut id, 0, None)?;
+            let r = l.SetIDList(id);
+            CoTaskMemFree(Some(id as _));
+            r?;
+            if let Some(d) = p.parent().filter(|_| p.is_file()) {
+                l.SetWorkingDirectory(&HSTRING::from(d.as_os_str()))?;
+            }
+            l.cast::<IPersistFile>()?.Save(&HSTRING::from(to.as_os_str()), true)
+        }
+    };
+    if let Err(e) = make() {
+        crate::log(&format!("shortcut to {k}: {e}"));
+    }
 }
 
 pub fn new_folder() -> Option<String> {

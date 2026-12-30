@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+### New
+- **Add anything on your PC.** Add Items now has your apps, and files and folders from anywhere. They stay where they are and get a shortcut in the dock.
+- **A list of what's new** after every update. It's also under Settings > About.
+- **A switch for shaking.** Settings > Dock > Icons turns off that a shaken dock drops its icons.
+
+### Better
+- **Add Items looks like the settings**, with pages on the left and a search through everything at once.
+- **What you drop on a dock always lands in that dock**, wherever it comes from: links and apps too, files dropped on another icon, and icons that are in another dock already.
+
 ## 1.0.0
 
 The first public version.

@@ -86,7 +86,7 @@ $conf = @{
                 @{ name = 'Apps'; items = & $k @('Mail', 'Calendar', 'Messages', 'Browser', 'Maps', 'Weather', 'Notes', 'Photos', 'Camera', 'Cloud', 'Clock', 'Calculator') },
                 @{ name = 'Play'; items = & $k @('Games', 'Movies', 'Paint') }) },
         @{ pos = @(786, 690); cols = 4; rows = 1; title = 'Dock 2'; tabs = @(@{ name = 'Favorites'; items = & $k @('Music', 'Terminal', 'Books') }) })
-    mode = 2; radius = 24; labels = $true; intro = $true; delay = 0; updates = $false; shadow = 0.3; icon = 56
+    mode = 2; radius = 24; labels = $true; intro = $true; delay = 0; updates = $false; seen = '99'; shadow = 0.3; icon = 56
 }
 New-Item -ItemType Directory "$env:APPDATA\DockDesk" -Force | Out-Null
 $conf | ConvertTo-Json -Depth 9 | ForEach-Object { [IO.File]::WriteAllText("$env:APPDATA\DockDesk\config.json", $_) }
