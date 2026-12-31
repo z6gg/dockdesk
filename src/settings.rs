@@ -798,7 +798,7 @@ impl Settings {
                                 out.push(cmd);
                             }
                         }
-                        k.toggle("Check For Updates Automatically", "Once a day. Nothing is installed without asking", &mut c.updates);
+                        k.toggle("Check For Updates Automatically", "Every half an hour. Nothing is installed without asking", &mut c.updates);
                         if k.button("What's New", "The changes in this version", "Open") {
                             out.push(Cmd::Changes(String::new()));
                         }

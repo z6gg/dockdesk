@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1
+
+### Fixed
+- **Updates show up by themselves.** DockDesk looked for a new version once a day, so the popup could come a day late unless you checked in the settings. It looks every half an hour now.
+
 ## 1.5.0
 
 ### New

@@ -85,7 +85,7 @@ There is more:
 | **Processor** | 0% while nothing on it moves. It sleeps until you touch it |
 | **Memory** | about 5 MB of its own and 13 MB in all, on a Windows 11 PC with the docks on the desktop |
 | **Graphics card** | 0% while nothing on it moves |
-| **Internet** | one look for an update a day, and you can turn that off |
+| **Internet** | one small look for an update every half an hour, and you can turn that off |
 
 The memory is after some time in the background. Right after the start, or with the settings open, it's more.
 
@@ -122,7 +122,7 @@ From a script or a shortcut: `DockDesk.exe --tasks` opens the task manager, `--h
 
 ## Updates
 
-DockDesk looks for a newer version once a day and tells you when there is one, in the corner of the screen or in the settings if they're open. **Update** gets it from this page, checks that it arrived undamaged and starts the new version. Nothing is installed without asking.
+DockDesk looks for a newer version every half an hour and tells you when there is one, in the corner of the screen or in the settings if they're open. **Update** gets it from this page, checks that it arrived undamaged and starts the new version. Nothing is installed without asking.
 
 **Settings > About** has a button to look right away, and the switch to turn the daily check off. That check is the only thing DockDesk ever does online, and it sends nothing about you.
 

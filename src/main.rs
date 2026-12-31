@@ -1535,7 +1535,7 @@ impl App {
                         self.live = [true; 7];
                     }
                     T_CHECK => {
-                        self.after(T_CHECK, 24 * HOUR);
+                        self.after(T_CHECK, HOUR / 2);
                         if self.cx.cfg.updates {
                             self.check(false);
                         }
@@ -1643,6 +1643,8 @@ impl App {
             Msg::Up(asked, l) => {
                 let up = &mut self.cx.up;
                 match l {
+                    // it's being installed already
+                    _ if matches!(up.st, St::Loading(_)) => {}
                     Ok(n) => {
                         up.st = if n.is_some() { St::Idle } else { St::Latest };
                         if !asked && n.as_ref().is_some_and(|n| n.ver != self.cx.cfg.told) {
@@ -1651,7 +1653,7 @@ impl App {
                         self.cx.up.new = n;
                     }
                     Err(e) if asked => up.st = St::Failed(e),
-                    _ => self.after(T_CHECK, HOUR),
+                    _ => self.after(T_CHECK, HOUR / 6),
                 }
                 (self.live[2], self.live[5]) = (true, true);
             }
@@ -1873,7 +1875,7 @@ impl App {
                 cx.cfg.told = n.ver.clone();
                 cx.dirty = true;
                 self.news = Some(match self.news.take() {
-                    Some(o) if o.old() || o.closing() => News::new(cx).after(o),
+                    Some(o) if !asked || o.old() || o.closing() => News::new(cx).after(o),
                     Some(o) => o,
                     _ => News::new(cx),
                 });
