@@ -93,6 +93,13 @@ unsafe fn desktop(h: HWND) -> bool {
 // another window came in front
 unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
     let on = desktop(h);
+    {
+        let mut b = [0u16; 32];
+        let n = GetClassNameW(h, &mut b) as usize;
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
+        crate::log(&format!("front {} {on} was {} key {} at {},{} over {}", String::from_utf16_lossy(&b[..n]), FRONT.load(Relaxed), GetAsyncKeyState(1), at.x, at.y, desktop(WindowFromPoint(at))));
+    }
     if FRONT.swap(on, Relaxed) == on {
         return;
     }
