@@ -822,8 +822,14 @@ impl Dock {
         self.isle.set((cx.cfg.d.mini_mode == ISLE) as u8 as f32);
         self.brim.set((cx.cfg.d.mini_mode == EXT) as u8 as f32);
     }
-    fn widen(&mut self, cx: &Cx) {
+    fn widen(&mut self, cx: &mut Cx) {
         if self.tucked() {
+            // a screen may have gone away since, and taken only one of the two along
+            let (x, y) = self.nook.q.mid();
+            if cx.cfg.d.mini_mode == FLOAT && !self.goal().has(x, y) {
+                self.follow(cx);
+                self.settle(cx);
+            }
             self.wide.to = WIDE;
             (self.since, self.wait, self.tip.to, self.on) = (0.0, 0.0, 0.0, true);
             self.point(cx);
@@ -2807,7 +2813,7 @@ impl Dock {
         let part = self.t() < 1.0;
         let mut a = if part { self.shape(cx) } else { self.rect() }.grow(if self.shade { SHADOW } else { 9.0 });
         if part {
-            a = a.join(&self.reach(cx));
+            a = a.join(&self.reach(cx).grow(if self.shade { SHADOW } else { 0.0 }));
         }
         if self.hot != Hit::Out || self.tip.x > 0.01 {
             let d = self.aimed();
@@ -2910,7 +2916,7 @@ impl Dock {
             let w = self.cell(cx).0.max(76.0) - 6.0;
             let renaming = matches!(&self.edit, Some((What::Item(e), _)) if e == k);
             if !renaming {
-                g.text(&it.name, r(x - w / 2.0, iy + n / 2.0 + 3.0, w, LABEL), 12.0, 400, alpha(p.text, a * t * t), Al::M);
+                g.text(&it.name, r(x - w / 2.0, iy + n / 2.0 + 3.0, w, LABEL), 12.0, 400, alpha(p.text, a * ((t - 0.5) / 0.5).clamp(0.0, 1.0).powi(2)), Al::M);
             }
         }
     }
@@ -2953,7 +2959,9 @@ impl Dock {
         // a minidock on its way: how far, the background it has now, and how much of the rest is there
         let (t, cur) = (self.t(), self.shape(cx));
         let late = ((t - 0.55) / 0.45).clamp(0.0, 1.0).powi(2);
-        let shift = (cur.mid().0 - plate.mid().0, cur.y - plate.y);
+        // from its left, its middle and its right
+        let shift = ([cur.x - plate.x, cur.mid().0 - plate.mid().0, cur.right() - plate.right()], cur.y - plate.y);
+        let side = shift.0[c.name_side.min(2)];
         let round = if t < 1.0 {
             let z = cur.w.min(cur.h);
             mix(mix(z * 0.24, z / 2.0, self.isle.x.clamp(0.0, 1.0)), round, t)
@@ -2966,7 +2974,7 @@ impl Dock {
             let q = self.title_box(cx);
             let k = c.name_round.min(self.cap(cx));
             let up = up * late;
-            (r(q.x + shift.0, cur.y - up, q.w, up + (k + 14.0).min(cur.h / 2.0)), k.min(up))
+            (r(q.x + side, cur.y - up, q.w, up + (k + 14.0).min(cur.h / 2.0)), k.min(up))
         });
         // at the edge of the screen it's cut off, not round
         g.cut.set(strip.map(|s| self.nook.a.grow(s.1 * 2.0)));
@@ -3066,7 +3074,7 @@ impl Dock {
 
             g.clip(if t < 1.0 { r(cur.x, cur.y - up, cur.w, cur.h + up) } else { d });
             if t < 1.0 {
-                g.xf(shift.0, shift.1, 1.0, 0.0, 0.0);
+                g.xf(side, shift.1, 1.0, 0.0, 0.0);
             }
             let v = v * late;
             if self.title.x > 0.01 {
@@ -3086,6 +3094,9 @@ impl Dock {
                         g.text(&c.d.title, q, c.name_size, 600, alpha(p.text, k), al);
                     }
                 }
+            }
+            if t < 1.0 {
+                g.xf(shift.0[0], shift.1, 1.0, 0.0, 0.0);
             }
             if self.tabs.x > 0.01 && !self.chips.is_empty() {
                 let k = self.tabs.x.min(1.0) * v;

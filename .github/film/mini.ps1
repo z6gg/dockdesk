@@ -43,9 +43,9 @@ $c = Get-Content $cfg -Raw | ConvertFrom-Json; $p = $c.docks[0].pos
 [U]::to($m[0] + 60, $m[1] + 351, 0.4); [U]::rest(0.5); shot styles
 [U]::key(0x1b); [U]::rest(0.3); [U]::key(0x1b); [U]::rest(0.5)
 foreach ($t in @(@('ext', 1), @('isle', 2))) {
-    foreach ($e in @(@('top', 700, 3), @('left', 3, 500), @('bottom', 1100, 1076), @('right', 1916, 420))) {
+    foreach ($e in @(@('top', 700, 3), @('left', 3, 500), @('bottom', 1100, 1030), @('right', 1916, 420))) {
         with { param($c) $c.docks[0].mini = $true; $c.docks[0].mini_mode = $t[1]; $c.docks[0].mini_size = 56; $c.docks[0].mini_at = @($e[1], $e[2]) }
-        $x = [Math]::Min([Math]::Max($e[1], 34), 1886); $y = [Math]::Min([Math]::Max($e[2], 34), 1046)
+        $x = [Math]::Min([Math]::Max($e[1], 34), 1886); $y = [Math]::Min([Math]::Max($e[2], 34), 996)
         play "$($t[0])-$($e[0])" $x $y
     }
     # around to another edge
@@ -61,11 +61,26 @@ with { param($c) $c.mini_hover = $true; $c.docks[0].mini_mode = 0; $c.docks[0].m
 with { param($c) $c.mini_hover = $false }
 [U]::to(960, 500, 0.4); [U]::rest(0.3); [U]::type('ca'); [U]::rest(2); shot typed
 [U]::key(0x1b); [U]::to(200, 960, 0.4); [U]::click(); [U]::rest(1.2)
+shot typed-shut
 [U]::to(960, 500, 0.4); [U]::right(); [U]::rest(0.6); [U]::to(1020, 819, 0.4); [U]::click(); [U]::rest(1.4); shot normal
+# the styles in its menu, which stays open for them
+with { param($c) $c.docks[0].mini = $true; $c.docks[0].mini_at = @(960, 200) }
+[U]::to(960, 200, 0.4); [U]::right(); [U]::rest(0.6)
+[U]::to(1020, 551, 0.4); [U]::rest(0.5); [U]::to(1240, 551, 0.3); [U]::to(1240, 583, 0.2); [U]::click(); [U]::rest(1); shot menu-ext
+[U]::to(1240, 615, 0.2); [U]::click(); [U]::rest(1); shot menu-isle
+[U]::to(200, 960, 0.4); [U]::click(); [U]::rest(0.5)
+# a file held over the closed one opens it, and lands in it
+with { param($c) $c.docks[0].mini_mode = 0; $c.docks[0].mini_at = @(960, 500) }
+$src = Start-Process powershell '-ExecutionPolicy Bypass -WindowStyle Hidden -File .github/film/drag.ps1' -PassThru
+Start-Sleep 6
+[U]::to(250, 760, 0.3); [U]::down(); [U]::rest(0.1); [U]::to(270, 740, 0.2); [U]::to(960, 500, 0.5); [U]::rest(1.5); shot held
+[U]::up(); Start-Sleep 5; shot dropped
+Stop-Process $src -ErrorAction Ignore
+[U]::to(200, 960, 0.4); [U]::click(); [U]::rest(1.2); shot dropped-shut
 Start-Process app/DockDesk.exe; [U]::rest(1.4)
-[U]::place('DockDesk', 570, 216, 780, 700); [U]::rest(1); shot settings
+[U]::place('DockDesk', 570, 216, 780, 700); [U]::rest(1); [U]::to(825, 459, 0.3); [U]::click(); [U]::rest(0.6); shot settings
 Get-Content "$env:APPDATA\DockDesk\log.txt" -ErrorAction Ignore | Set-Content film/log.txt
 Start-Sleep 1
 $rec.StandardInput.Write('q'); $rec.WaitForExit()
 foreach ($c in $clips) { ffmpeg -v error -y -ss ([Math]::Max(0, $c[1] - 1)) -t ($c[2] + 2) -i film/raw.mkv -c:v libx264 -preset slow -crf 12 -pix_fmt yuv444p "film/$($c[0]).mp4" }
-Remove-Item film/raw.mkv
+Remove-Item film/raw.mkv, film/corner*, film/ext-top*, film/isle-top*, film/ext-right*, film/isle-right*, film/isle-left*, film/turned*, film/carried* -ErrorAction Ignore
