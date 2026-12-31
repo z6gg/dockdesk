@@ -1,9 +1,10 @@
-# cuts what film.ps1 made into the clips of the README: cut.py <film folder> <docs folder>
+# cuts what film.ps1 made into the clips of the README: cut.py <film folder> <docs folder> [more, for what more.ps1 plays]
 import subprocess, sys, os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 src, out = sys.argv[1:3]
+more = sys.argv[3:] == ['more']
 slow, fps, W, H = 4, 15, 1920, 1080
 marks = {n: float(t) for t, n in (l.split() for l in open(f'{src}/marks.txt', encoding='utf-8-sig') if l.strip())}
 path = np.array([[float(v) for v in l.split()] for l in open(f'{src}/path.txt') if l.strip()])
@@ -70,6 +71,12 @@ def clip(name, a, b, box, width, every=2, q=84, still=False):
 if __name__ == '__main__':
     os.makedirs(out, exist_ok=True)
     print('lag', lag)
+    if more:
+        for n, y in ('float', 250), ('ext', 600), ('isle', 0):
+            clip(n, n, n + '-end', (620, y, 680, 480), 480)
+        clip('pick', 'pick', 'pick-end', (560, 260, 800, 600), 560)
+        Image.open(f'{src}/tasks.png').crop((560, 210, 1360, 810)).resize((1120, 840), Image.LANCZOS).save(f'{out}/tasks.webp', quality=86)
+        sys.exit()
     wide = (400, 215, 1120, 660)
     clip('demo', 'start', 'end', wide, 1000)
     near = (640, 240, 640, 380)
