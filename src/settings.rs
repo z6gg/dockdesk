@@ -444,18 +444,30 @@ impl Settings {
                         }
                         if k.on("General") {
                             k.toggle("Desktop Mode", "Icons stay on the desktop, and only the ones you drag into a dock are in it", &mut c.desk);
+                            if k.button("Reset Desktop Mode", "Puts the icons that are in docks back where they were on the desktop", "Reset") {
+                                out.push(Cmd::Home);
+                            }
                             k.toggle("Minidock", "This dock is one small button. A click opens it, a click anywhere else closes it", &mut c.d.mini);
                             if c.d.mini {
                                 k.choose("Minidock Style", &MINIS, &mut c.d.mini_mode);
                                 let def = c.icon.clamp(MINI_MIN, MINI_MAX);
                                 k.slide("Minidock Size", &mut c.d.mini_size, MINI_MIN, MINI_MAX, def, 2.0, px);
                                 if c.d.mini_mode != 2 {
-                                    k.choose("Icons On The Button", &["By Size", "2 x 2", "3 x 3"], &mut c.d.mini_grid);
+                                    k.choose("Button Icons", &["By Size", "2 x 2", "3 x 3"], &mut c.d.mini_grid);
                                 }
+                                if c.d.mini_mode != 0 {
+                                    k.toggle("Match Dock Length", "The closed minidock is as long as the opened one", &mut c.mini_match);
+                                }
+                                if c.d.mini_mode == 1 {
+                                    k.toggle("Extend When Open", "The opened dock hangs from the screen's edge too", &mut c.ext_open);
+                                }
+                                let long = c.mini_match;
                                 if c.d.mini_mode == 1 {
                                     let d = &mut c.d;
                                     let [w, h, n, x, y] = ext(if d.mini_size > 0.0 { d.mini_size } else { def });
-                                    for (t, v, (lo, hi), def) in [("Extension Width", &mut d.ext_w, EXT_W, w), ("Extension Height", &mut d.ext_h, EXT_H, h)] {
+                                    for (t, v, (lo, hi), def) in
+                                        [("Extension Width", &mut d.ext_w, EXT_W, w), ("Extension Height", &mut d.ext_h, EXT_H, h)].into_iter().skip(long as usize)
+                                    {
                                         let was = if *v > 0.0 { *v } else { def };
                                         let mut now = was;
                                         k.slide(t, &mut now, lo, hi, def, 2.0, px);
@@ -464,9 +476,9 @@ impl Settings {
                                         }
                                     }
                                     let turns = [
-                                        ("Extension Corner Radius", &mut d.ext_round, 60.0, n),
-                                        ("Width Of Its Curves", &mut d.ext_curve, CURVE.1, x),
-                                        ("Depth Of Its Curves", &mut d.ext_deep, CURVE.1, y),
+                                        ("Extension Corners", &mut d.ext_round, 60.0, n),
+                                        ("Curve Width", &mut d.ext_curve, CURVE.1, x),
+                                        ("Curve Depth", &mut d.ext_deep, CURVE.1, y),
                                     ];
                                     for (t, v, hi, def) in turns {
                                         let was = v.unwrap_or(def);
@@ -483,7 +495,9 @@ impl Settings {
                                     let n = if d.tabs_on { d.tabs[d.tab].items.len() } else { d.tabs.iter().map(|t| t.items.len()).sum() };
                                     // as big as its icons need until it's set to something else
                                     let (w0, h0) = (isle(z, n.clamp(1, 4) as f32).round(), z);
-                                    for (t, v, (lo, hi), def) in [("Island Width", &mut d.isle_w, ISLE_W, w0), ("Island Height", &mut d.isle_h, ISLE_H, h0)] {
+                                    for (t, v, (lo, hi), def) in
+                                        [("Island Width", &mut d.isle_w, ISLE_W, w0), ("Island Height", &mut d.isle_h, ISLE_H, h0)].into_iter().skip(long as usize)
+                                    {
                                         let was = if *v > 0.0 { *v } else { def };
                                         let mut now = was;
                                         k.slide(t, &mut now, lo, hi, def, 2.0, px);
@@ -493,17 +507,18 @@ impl Settings {
                                     }
                                 }
                                 let mut on = c.hover();
-                                if k.toggle("Open Minidocks When Pointing At Them", "And close them when the mouse leaves", &mut on) {
+                                if k.toggle("Open On Hover", "Minidocks open when the mouse is on them, and close when it leaves", &mut on) {
                                     c.mini_hover = on;
                                     c.all().for_each(|d| d.hover = None);
                                 }
+                                k.toggle("Launch From Preview", "A click on an icon in a closed minidock opens it right away", &mut c.mini_click);
                                 let times = |v: f32| format!("{v:.1}x");
                                 let secs = |v: f32| format!("{v:.2} s");
                                 k.slide("Opening Speed", &mut c.mini_in, 0.2, 3.0, 1.0, 0.1, times);
                                 k.slide("Closing Speed", &mut c.mini_out, 0.2, 3.0, 1.0, 0.1, times);
                                 if on {
-                                    k.slide("Wait Before Opening", &mut c.mini_soon, 0.0, 2.0, 0.1, 0.05, secs);
-                                    k.slide("Wait Before Closing", &mut c.mini_late, 0.0, 2.0, 0.35, 0.05, secs);
+                                    k.slide("Opening Delay", &mut c.mini_soon, 0.0, 2.0, 0.1, 0.05, secs);
+                                    k.slide("Closing Delay", &mut c.mini_late, 0.0, 2.0, 0.35, 0.05, secs);
                                 }
                             }
                         }
@@ -523,7 +538,7 @@ impl Settings {
                         if k.on("Tabs") {
                             k.toggle("Tabs", "Below the name. Right click one to manage them", &mut c.d.tabs_on);
                             let on = c.d.tabs_on;
-                            k.toggle_if("Only Show Tabs When Pointing At The Top", "They slide out when the mouse is at the dock's top edge", &mut c.d.tabs_hide, on);
+                            k.toggle_if("Auto-Hide Tabs", "They slide out when the mouse is at the dock's top edge", &mut c.d.tabs_hide, on);
                         }
                         if k.on("Icons") {
                             let mut on = c.labels();
@@ -532,33 +547,37 @@ impl Settings {
                                 c.all().for_each(|d| d.labels = None);
                             }
                             let on = !on;
-                            k.toggle_if("Show An Icon's Name When Pointing At It", if on { "" } else { "The names are already under the icons" }, &mut c.tips, on);
-                            k.toggle("Open With A Single Click", "", &mut c.single);
-                            k.toggle("Shake The Icons Loose", "Shake a dock hard enough and its icons fall down. A click puts them back", &mut c.shake);
+                            k.toggle_if("Names On Hover", if on { "" } else { "The names are already under the icons" }, &mut c.tips, on);
+                            k.toggle("Single-Click Open", "", &mut c.single);
+                            k.toggle("Shake To Drop Icons", "Shake a dock hard enough and its icons fall down. A click puts them back", &mut c.shake);
                         }
                     }
                     1 => {
                         let d = Cfg::default();
                         if k.on("Icons") {
                             k.slide("Icon Size", &mut c.icon, 20.0, 128.0, d.icon, 2.0, px);
-                            k.slide("Space Between Icons", &mut c.gap, 2.0, 60.0, d.gap, 1.0, px);
-                            k.slide("Space Around Them", &mut c.pad, 0.0, 40.0, d.pad, 1.0, px);
+                            k.slide("Icon Spacing", &mut c.gap, 2.0, 60.0, d.gap, 1.0, px);
+                            k.slide("Dock Padding", &mut c.pad, 0.0, 40.0, d.pad, 1.0, px);
                         }
                         if k.on("Size") {
-                            k.toggle("Make Dock Fit All Items", "It gets as many rows as its icons need, and never has to scroll", &mut c.d.fit);
+                            k.toggle("Fit All Items", "It gets as many rows as its icons need, and never has to scroll", &mut c.d.fit);
                             k.toggle("Resizing", "Drag any edge or corner of the dock", &mut c.sizing);
-                            k.toggle("Snap The Size To Whole Rows And Columns", "", &mut c.size_snap);
+                            k.toggle("Snap Size To Icons", "", &mut c.size_snap);
                         }
                         if k.on("Scrolling") {
                             k.toggle("Always Scroll Sideways", "When there are more icons than fit", &mut c.side);
                             let on = !c.side;
-                            k.toggle_if("Scroll Sideways With A Single Row", "Docks with more rows scroll up and down", &mut c.side_one, on);
+                            k.toggle_if("Sideways With One Row", "Docks with more rows scroll up and down", &mut c.side_one, on);
                         }
                         if k.on("Place") {
                             if k.toggle("Screen Edges Only", "Docks and the task manager can't be anywhere but at the top, left, right or bottom", &mut c.edge_snap) {
                                 c.edges();
                             }
-                            k.slide("Distance From The Edge", &mut c.margin, 0.0, 60.0, d.margin, 1.0, px);
+                            k.toggle("Snap To Grid", "Lines show up while a dock is moved, and it keeps to them", &mut c.grid_on);
+                            if c.grid_on {
+                                k.slide("Grid Blocks", &mut c.grid_n, 4.0, 60.0, d.grid_n, 2.0, |v| format!("{v:.0} wide"));
+                            }
+                            k.slide("Edge Distance", &mut c.margin, 0.0, 60.0, d.margin, 1.0, px);
                             let mut on = c.locked();
                             if k.toggle("Lock In Place", "Can't be moved or resized", &mut on) {
                                 c.locked = on;
@@ -581,7 +600,7 @@ impl Settings {
                             k.slide("Blur", &mut l.blur, 0.0, 100.0, d.blur, 1.0, px);
                             k.slide("Saturation", &mut l.sat, 0.0, 2.5, d.sat, 0.01, pct);
                             k.slide("Brightness", &mut l.bright, 0.3, 1.8, d.bright, 0.01, pct);
-                            if k.button("Back To How This Style Came", "", "Reset") {
+                            if k.button("Reset Style", "", "Reset") {
                                 *l = d.clone();
                                 k.ch = true;
                             }
@@ -593,7 +612,10 @@ impl Settings {
                             k.slide("Edge Depth", &mut l.depth, 4.0, 90.0, d.depth, 1.0, px);
                             k.slide("Color Split", &mut l.disp, 0.0, 1.0, d.disp, 0.01, pct);
                             k.slide("Highlight", &mut l.spec, 0.0, 1.5, d.spec, 0.01, pct);
-                            k.toggle("Light Follows The Position", "The reflection moves with the dock, as if the light stood still", &mut l.roam);
+                            k.toggle("Light Follows Dock", "The reflection moves with the dock, as if the light stood still", &mut l.roam);
+                            if l.roam {
+                                k.slide("Light Movement", &mut l.swing, 0.2, 3.0, d.swing, 0.1, |v| format!("{v:.1}x"));
+                            }
                             if !l.roam {
                                 k.slide("Light Direction", &mut l.angle, 0.0, 360.0, d.angle, 1.0, |v| format!("{v:.0}\u{b0}"));
                             }
@@ -609,7 +631,7 @@ impl Settings {
                             if on {
                                 k.slide("Outline Strength", &mut l.border, 0.05, 1.0, d.border, 0.01, pct);
                                 k.slide("Outline Width", &mut l.line_w, 0.5, 8.0, d.line_w, 0.5, |v| format!("{v:.1} px"));
-                                k.toggle("Outline In Its Own Color", "", &mut l.line_own);
+                                k.toggle("Custom Outline Color", "", &mut l.line_own);
                                 if l.line_own {
                                     k.colour("Outline Color", &mut l.line_c);
                                 }
@@ -619,27 +641,27 @@ impl Settings {
                             let t = "Less shows through the settings, menus and popups. Off, they look just like the dock";
                             k.toggle("Easy To Read Settings", t, &mut c.plain);
                             k.toggle("Easy To Read Task Manager", "The same for the task manager", &mut c.plain_tasks);
-                            k.toggle("Use A Secondary Color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
+                            k.toggle("Accent Color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
                             if c.acc_on {
-                                k.toggle("Follow The Windows Accent Color", "", &mut c.acc_win);
+                                k.toggle("Windows Accent Color", "", &mut c.acc_win);
                                 if !c.acc_win {
                                     k.colour("Color", &mut c.acc);
                                 }
                             }
                         }
                         if k.on("Animation") {
-                            k.toggle("Animation When It Starts", "With Windows, or whenever the app starts. Hiding and showing the dock only fades", &mut c.intro);
+                            k.toggle("Start Animation", "With Windows, or whenever the app starts. Hiding and showing the dock only fades", &mut c.intro);
                             if k.choose("Animation", &INTROS, &mut c.kind) {
                                 out.push(Cmd::Replay);
                             }
                             if k.button("See It", "", "Play") {
                                 out.push(Cmd::Replay);
                             }
-                            k.slide("Wait Before It When Windows Starts", &mut c.delay, 0.0, 20.0, 3.0, 0.5, |v| format!("{v:.1} s"));
-                            k.slide("Speed Of All Animations", &mut c.speed, 0.4, 2.0, 1.0, 0.05, |v| format!("{v:.2}x"));
+                            k.slide("Delay At Startup", &mut c.delay, 0.0, 20.0, 3.0, 0.5, |v| format!("{v:.1} s"));
+                            k.slide("Animation Speed", &mut c.speed, 0.4, 2.0, 1.0, 0.05, |v| format!("{v:.2}x"));
                         }
                         if k.on("Profiles") {
-                            if let Some(b) = k.row("Save How It Looks Now", "Sizes, background, colors and the start animation") {
+                            if let Some(b) = k.row("Save Current Look", "Sizes, background, colors and the start animation") {
                                 let (hit, x) = k.push("save", b, b.right(), "Save");
                                 let w = (b.w * 0.34).clamp(90.0, 190.0).floor();
                                 k.u.field(&g, p, id("prof"), r(x - w - 8.0, b.y + 12.0, w, 32.0), &mut name, "Name");
@@ -710,7 +732,7 @@ impl Settings {
                         if k.toggle("Start With Windows", "", &mut c.auto) {
                             desk::autostart(c.auto);
                         }
-                        if let Some(b) = k.row("Shortcut For The Settings", if hint.is_empty() { "Works from anywhere" } else { hint }) {
+                        if let Some(b) = k.row("Settings Shortcut", if hint.is_empty() { "Works from anywhere" } else { hint }) {
                             let on = k.u.focus == id("key");
                             let t = if on {
                                 "Press The Keys"
@@ -764,7 +786,7 @@ impl Settings {
                             }
                         }
                         let mut sys = !c.own_tasks;
-                        k.toggle("Use The Default Task Manager", "Opens the one Windows uses on this PC, instead of the one built in here", &mut sys);
+                        k.toggle("Windows Task Manager", "Opens the one Windows uses on this PC, instead of the one built in here", &mut sys);
                         c.own_tasks = !sys;
                         if k.button("Task Manager", "", "Open") {
                             out.push(Cmd::Tasks);
@@ -798,7 +820,7 @@ impl Settings {
                                 out.push(cmd);
                             }
                         }
-                        k.toggle("Check For Updates Automatically", "Every half an hour. Nothing is installed without asking", &mut c.updates);
+                        k.toggle("Auto-Check Updates", "Every half an hour. Nothing is installed without asking", &mut c.updates);
                         if k.button("What's New", "The changes in this version", "Open") {
                             out.push(Cmd::Changes(String::new()));
                         }

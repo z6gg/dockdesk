@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub const SOLID: usize = 0;
@@ -30,6 +31,8 @@ pub struct Look {
     pub angle: f32,
     // the light stays in one place, so its reflection moves as the dock does
     pub roam: bool,
+    // how much it moves for that
+    pub swing: f32,
     // for the name of an icon: light only at the corners
     #[serde(skip)]
     pub small: bool,
@@ -61,6 +64,7 @@ pub fn look(mode: usize) -> Look {
         spec: 0.0,
         angle: 45.0,
         roam: true,
+        swing: 1.0,
         small: false,
     };
     match mode {
@@ -266,6 +270,8 @@ pub struct Cfg {
     pub desk: bool,
     // those, hidden from the desktop
     pub tucked: Vec<String>,
+    // where each of them was there, by its path in small letters
+    pub spots: BTreeMap<String, (i32, i32)>,
     pub profs: Vec<Prof>,
 
     pub labels: bool,
@@ -285,6 +291,9 @@ pub struct Cfg {
     // when that was turned on, in seconds
     pub edge_at: u64,
     pub margin: f32,
+    // docks line up with a grid while they're moved, that many squares across the screen
+    pub grid_on: bool,
+    pub grid_n: f32,
     pub locked: bool,
     // minidocks open when the mouse comes, and close when it leaves
     pub mini_hover: bool,
@@ -293,6 +302,12 @@ pub struct Cfg {
     pub mini_out: f32,
     pub mini_soon: f32,
     pub mini_late: f32,
+    // the small icons on a closed one can be clicked
+    pub mini_click: bool,
+    // an open one hangs from the edge of the screen too, when its button does
+    pub ext_open: bool,
+    // a closed island or extension is as long as its dock
+    pub mini_match: bool,
 
     pub mode: usize,
     pub looks: [Look; 3],
@@ -344,6 +359,7 @@ impl Default for Cfg {
             docks: vec![Dk::default()],
             desk: false,
             tucked: vec![],
+            spots: BTreeMap::new(),
             profs: vec![],
             labels: true,
             side: false,
@@ -360,12 +376,17 @@ impl Default for Cfg {
             edge_snap: false,
             edge_at: 0,
             margin: 14.0,
+            grid_on: false,
+            grid_n: 24.0,
             locked: false,
             mini_hover: false,
             mini_in: 1.0,
             mini_out: 1.0,
             mini_soon: 0.1,
             mini_late: 0.35,
+            mini_click: false,
+            ext_open: true,
+            mini_match: false,
             mode: SOLID,
             looks: [look(SOLID), look(ACRYLIC), look(GLASS)],
             acc_on: false,
@@ -430,7 +451,7 @@ fn placed(v: &mut Value) {
 }
 
 // what undo leaves alone: what isn't about how things look or where they are
-const APART: [&str; 13] = ["auto", "updates", "key", "key_mod", "key_vk", "told", "seen", "own_tasks", "tasks_on", "tasks_at", "tasks_was", "tucked", "edge_at"];
+const APART: [&str; 14] = ["spots", "auto", "updates", "key", "key_mod", "key_vk", "told", "seen", "own_tasks", "tasks_on", "tasks_at", "tasks_was", "tucked", "edge_at"];
 
 // a number no other dock has
 pub fn fresh() -> u64 {

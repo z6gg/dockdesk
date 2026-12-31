@@ -2,6 +2,7 @@
 use crate::gfx::{Back, Gfx};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows::core::{w, Interface, Result, GUID, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -116,7 +117,7 @@ pub fn desk_menu(x: i32, y: i32) {
 
 // fades them out or back in, on a thread of its own
 pub fn icons(show: bool, slow: bool) {
-    std::thread::spawn(move || icons_now(show, slow));
+    go(move || icons_now(show, slow));
 }
 
 pub fn icons_now(show: bool, slow: bool) {
@@ -128,6 +129,9 @@ pub fn icons_now(show: bool, slow: bool) {
     // they stay hidden when the user turned them off in Explorer
     if unsafe { IsWindowVisible(h).as_bool() } == show || (show && hidden) {
         return;
+    }
+    if !show {
+        *HID.lock().unwrap() = Some((screen(), places()));
     }
     // Explorer's own windows are left alone, making them see-through turns the desktop black. Instead a picture
     // of the desktop covers it, the icons change under that, and the picture fades away
@@ -141,6 +145,13 @@ pub fn toggle(show: bool) {
     if let Some(h) = list() {
         unsafe {
             let _ = ShowWindowAsync(h, if show { SW_SHOWNA } else { SW_HIDE });
+        }
+        // back as they were, unless the screen is another one by now
+        if let Some((v, l)) = show.then(|| HID.lock().unwrap().take()).flatten().filter(|h| h.0 == screen()) {
+            go(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                arrange(l, 4);
+            });
         }
     }
 }
@@ -408,6 +419,8 @@ pub enum Job {
 
 pub enum Msg {
     Apps(Vec<Ent>),
+    // where icons were on the desktop before they went into a dock
+    Spots(Spots),
     // files from anywhere on this PC, for the dock with that window
     Fetch(Vec<String>, isize),
     Want(Vec<String>, isize),
@@ -786,13 +799,15 @@ fn op(what: u32, from: &str, to: &str) -> bool {
     unsafe { SHFileOperationW(&mut o) == 0 && !o.fAnyOperationsAborted.as_bool() }
 }
 
-pub fn bin(path: String, tucked: bool) {
+pub fn bin(l: Vec<String>, tucked: bool) {
     go(move || {
         if tucked {
-            // it would come back from the bin hidden
-            tuck(&[path.clone()], false, true);
+            // they would come back from the bin hidden
+            tuck(&l, false, true);
         }
-        op(FO_DELETE, &path, "");
+        for path in &l {
+            op(FO_DELETE, path, "");
+        }
         crate::post(crate::WM_LIST, 0, 0);
     });
 }
@@ -865,28 +880,117 @@ pub fn bare(p: POINT) -> bool {
     }
 }
 
-// an icon that came back goes where it was let go
-pub fn lay(key: String, x: i32, y: i32) {
+// --- where the icons are on the desktop
+
+// where they were before all of them were hidden, and the screen that was on
+static HID: Mutex<Option<(RECT, Spots)>> = Mutex::new(None);
+// one at a time, or they'd take each other's half done work for how it should be
+pub static ORDER: Mutex<()> = Mutex::new(());
+
+// paths in small letters
+pub type Spots = Vec<(String, (i32, i32))>;
+
+fn view() -> Result<IShellView> {
+    unsafe {
+        let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+        let (none, mut h) = (VARIANT::default(), 0);
+        let d = all.FindWindowSW(&VARIANT::from(0i32), &none, SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)?;
+        d.cast::<IServiceProvider>()?.QueryService::<IShellBrowser>(&SID_STopLevelBrowser)?.QueryActiveShellView()
+    }
+}
+
+// the names in here have to be freed
+fn each(v: &IFolderView) -> Vec<(String, POINT, *mut ITEMIDLIST)> {
+    let mut out = vec![];
+    unsafe {
+        for i in 0..v.ItemCount(SVGIO_ALLVIEW).unwrap_or(0) {
+            let Ok(id) = v.Item(i) else { continue };
+            // on the desktop these are whole names already
+            let name = SHCreateItemFromIDList::<IShellItem>(id).and_then(|q| q.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING)).map(|p| take(p).to_lowercase());
+            match (name, v.GetItemPosition(id)) {
+                (Ok(k), Ok(p)) => out.push((k, p, id)),
+                _ => CoTaskMemFree(Some(id as _)),
+            }
+        }
+    }
+    out
+}
+
+pub fn places() -> Spots {
+    let l = view().and_then(|v| v.cast::<IFolderView>()).map_or(vec![], |v| each(&v));
+    l.into_iter()
+        .map(|(k, p, id)| {
+            unsafe { CoTaskMemFree(Some(id as _)) };
+            (k, (p.x, p.y))
+        })
+        .collect()
+}
+// where they were before they were hidden, or where they are
+pub fn before() -> Spots {
+    match &*HID.lock().unwrap() {
+        Some((v, l)) if !shown() && *v == screen() => l.clone(),
+        _ => places(),
+    }
+}
+
+// puts icons back; Explorer needs a moment to notice those that just came, and finds places of its own for them
+pub fn arrange(want: Spots, tries: usize) {
+    let (mut last, mut same) = (0, 0);
+    for i in 0..tries {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let Ok(v) = view().and_then(|v| v.cast::<IFolderView>()) else { continue };
+        let all = each(&v);
+        let (mut ids, mut at) = (vec![], vec![]);
+        for (k, p, id) in &all {
+            if let Some((_, w)) = want.iter().find(|w| w.0 == *k).filter(|w| (w.1 .0 - p.x).abs().max((w.1 .1 - p.y).abs()) > 2) {
+                ids.push(*id as *const ITEMIDLIST);
+                at.push(POINT { x: w.0, y: w.1 });
+            }
+        }
+        if !ids.is_empty() {
+            if let Err(e) = unsafe { v.SelectAndPositionItems(ids.len() as u32, ids.as_ptr(), Some(at.as_ptr()), SVSI_POSITIONITEM.0 as u32) } {
+                crate::log(&format!("arrange: {e}"));
+            }
+        }
+        let there = want.iter().all(|w| all.iter().any(|a| a.0 == w.0));
+        all.iter().for_each(|a| unsafe { CoTaskMemFree(Some(a.2 as _)) });
+        // when Explorer keeps them in order itself it's not going to work
+        same = if !ids.is_empty() && ids.len() == last { same + 1 } else { 0 };
+        last = ids.len();
+        if there && (ids.is_empty() || same > 2) {
+            break;
+        }
+    }
+    // hidden meanwhile, it was before they were where they belong
+    if let Some((_, l)) = &mut *HID.lock().unwrap() {
+        l.retain(|a| !want.iter().any(|w| w.0 == a.0));
+        l.extend(want);
+    }
+}
+
+// icons that came back go where they were let go
+pub fn lay(l: Vec<(String, i32, i32)>) {
     go(move || unsafe {
-        let put = || -> Result<()> {
-            let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
-            let (none, mut h) = (VARIANT::default(), 0);
-            let d = all.FindWindowSW(&VARIANT::from(0i32), &none, SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)?;
-            let v = d.cast::<IServiceProvider>()?.QueryService::<IShellBrowser>(&SID_STopLevelBrowser)?.QueryActiveShellView()?;
+        let put = |key: &str, x: i32, y: i32| -> Result<()> {
+            let v = view()?;
             let mut p = POINT { x, y };
             let _ = ScreenToClient(v.GetWindow()?, &mut p);
             let mut id = std::ptr::null_mut();
-            SHParseDisplayName(&HSTRING::from(key.as_str()), None, &mut id, 0, None)?;
+            SHParseDisplayName(&HSTRING::from(key), None, &mut id, 0, None)?;
             let child = ILFindLastID(id) as *const ITEMIDLIST;
             let r = v.cast::<IFolderView>()?.SelectAndPositionItems(1, &child, Some(&p), SVSI_POSITIONITEM.0 as u32);
             CoTaskMemFree(Some(id as _));
             r
         };
-        // Explorer has to notice it first
+        // Explorer has to notice them first
         for _ in 0..4 {
             std::thread::sleep(Duration::from_millis(220));
-            if let Err(e) = put() {
-                crate::log(&format!("lay: {e}"));
+            for (k, x, y) in &l {
+                if let Err(e) = put(k, *x, *y) {
+                    crate::log(&format!("lay: {e}"));
+                }
             }
         }
     });

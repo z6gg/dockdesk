@@ -3,13 +3,13 @@ use crate::desk;
 use std::cell::{Cell, RefCell};
 use windows::core::{implement, Ref, Result, BOOL, HRESULT};
 use windows::Win32::Foundation::*;
-use windows::Win32::System::Com::{IBindCtx, IDataObject};
+use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx, IDataObject};
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::*;
 
-// what's being dragged out of one of the docks, and the window of that dock
-thread_local!(static MINE: RefCell<Option<(String, isize)>> = const { RefCell::new(None) });
+// what's being dragged out of the docks, each with the window of its dock
+thread_local!(static MINE: RefCell<Vec<(String, isize)>> = const { RefCell::new(vec![]) });
 // in desktop mode it was let go over the desktop
 thread_local!(static BACK: Cell<Option<POINT>> = const { Cell::new(None) });
 
@@ -87,12 +87,12 @@ fn target(h: HWND, key: Option<&str>) -> Option<IDropTarget> {
 
 // over a dock with one of our own icons: another dock takes it over, its own dock wants nothing
 fn mine(h: HWND, fx: *mut DROPEFFECT) -> bool {
-    MINE.with(|m| match &*m.borrow() {
-        Some((_, from)) => {
-            unsafe { *fx = if *from == h.0 as isize { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
-            true
+    MINE.with(|m| {
+        let m = m.borrow();
+        if !m.is_empty() {
+            unsafe { *fx = if m.iter().all(|m| m.1 == h.0 as isize) { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
         }
-        _ => false,
+        !m.is_empty()
     })
 }
 
@@ -180,9 +180,9 @@ impl IDropTarget_Impl for Drop_Impl {
     }
     fn Drop(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, fx: *mut DROPEFFECT) -> Result<()> {
         if mine(self.h, fx) {
-            let key = MINE.with(|m| m.borrow().clone()).filter(|m| m.1 != self.h.0 as isize);
-            if let Some((k, from)) = key {
-                crate::with(self.h, |cx, _| cx.out.push(crate::Cmd::Land(k, self.h.0 as isize, from, pt.x, pt.y)));
+            let l: Vec<_> = MINE.with(|m| m.borrow().iter().filter(|m| m.1 != self.h.0 as isize).cloned().collect());
+            if !l.is_empty() {
+                crate::with(self.h, |cx, _| cx.out.push(crate::Cmd::Land(l, self.h.0 as isize, pt.x, pt.y)));
                 crate::wake();
             }
             return Ok(());
@@ -214,17 +214,29 @@ impl IDropTarget_Impl for Drop_Impl {
     }
 }
 
-pub fn out(h: HWND, key: &str, desktop: bool) {
+fn data(files: &[String]) -> Result<IDataObject> {
     unsafe {
-        let Ok(d) = desk::item(key).and_then(|i| i.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject)) else {
-            return;
-        };
-        MINE.set(Some((key.into(), h.0 as isize)));
+        if let [one] = files {
+            return desk::item(one)?.BindToHandler(None::<&IBindCtx>, &BHID_DataObject);
+        }
+        let ids: Vec<_> = files.iter().filter_map(|k| SHGetIDListFromObject(&desk::item(k).ok()?).ok()).collect();
+        let l: Vec<_> = ids.iter().map(|i| *i as *const _).collect();
+        let d = SHCreateShellItemArrayFromIDLists(&l).and_then(|a| a.BindToHandler(None::<&IBindCtx>, &BHID_DataObject));
+        ids.iter().for_each(|i| CoTaskMemFree(Some(*i as _)));
+        d
+    }
+}
+
+// the icons and groups with their docks, and the files that makes
+pub fn out(h: HWND, l: Vec<(String, isize)>, files: Vec<String>, desktop: bool) {
+    unsafe {
+        let Ok(d) = data(&files) else { return };
+        MINE.set(l.clone());
         let src: Option<IDropSource> = desktop.then(|| Src.into());
         let _ = SHDoDragDrop(Some(h), &d, src.as_ref(), DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
-        MINE.set(None);
+        MINE.set(vec![]);
         if let Some(p) = BACK.take() {
-            crate::with(h, |cx, _| cx.out.push(crate::Cmd::Back(key.into(), h.0 as isize, p.x, p.y)));
+            crate::with(h, |cx, _| cx.out.push(crate::Cmd::Back(l, p.x, p.y)));
             crate::wake();
         }
         crate::post(crate::WM_DROP, 0, 0);

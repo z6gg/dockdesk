@@ -175,6 +175,11 @@ impl Tasks {
         (self.win.pic.take(), cuts)
     }
 
+    // is it on its way with the mouse
+    pub fn held(&self) -> bool {
+        self.hand.is_some()
+    }
+
     // a process with everything it started
     fn tree(&self, pids: &[u32]) -> Vec<u32> {
         let mut out = pids.to_vec();
@@ -227,6 +232,11 @@ impl Tasks {
         let (ow, oh) = if self.hand.is_some() { (w - 40.0 * s, h - 40.0 * s) } else { (0.0, 0.0) };
         x = x.min(z.right as f32 - w + ow).max(z.left as f32 - ow);
         y = y.min(z.bottom as f32 - h + oh).max(z.top as f32 - oh);
+        if cx.cfg.grid_on && self.hand.is_some() {
+            let a = dock::work(on.0, on.1);
+            let a = r(a.left as f32, a.top as f32, (a.right - a.left) as f32, (a.bottom - a.top) as f32);
+            (x, y) = dock::align(a, cx.cfg.grid_n, cx.cfg.margin * s, x, y, w, h);
+        }
         if cx.cfg.edge_snap {
             let (a, m) = (dock::work(on.0, on.1), cx.cfg.margin * s);
             let a = r(a.left as f32, a.top as f32, (a.right - a.left) as f32, (a.bottom - a.top) as f32);
@@ -456,7 +466,7 @@ impl Tasks {
                 m.push(e("End Task", "\u{E711}", Cmd::Kill(l.pids.clone())).red());
                 let t = self.tree(&l.pids);
                 if t.len() > l.pids.len() {
-                    m.push(e("End It And What It Started", "\u{E74D}", Cmd::Kill(t)).red());
+                    m.push(e("End Task Tree", "\u{E74D}", Cmd::Kill(t)).red());
                 }
             }
             if !l.path.is_empty() {

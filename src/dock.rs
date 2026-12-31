@@ -42,6 +42,8 @@ pub const EXT_H: (f32, f32) = (20.0, 300.0);
 pub const CURVE: (f32, f32) = (0.0, 120.0);
 // how far it opens before it leaves the edge
 const STAY: f32 = 0.45;
+// how much bigger the curves of an open one are
+const GROWN: f32 = 1.7;
 
 #[derive(Default)]
 struct It {
@@ -56,6 +58,8 @@ struct It {
     // left out by the search
     hide: Sp,
     hov: Sp,
+    // selected
+    sel: Sp,
     press: Sp,
     put: bool,
     gone: bool,
@@ -85,6 +89,8 @@ pub enum Hit {
     // the button of a minidock, and its edges
     Mini,
     Rim(u8),
+    // one of the small icons on it, when they can be clicked
+    Small(String),
 }
 
 enum Grab {
@@ -271,6 +277,18 @@ pub struct Dock {
     soon: f32,
     shade: bool,
     track: bool,
+    // how much an open one hangs from the edge of the screen like its button, and how many icons a row on that has room for
+    root: Sp,
+    most: usize,
+    // selected icons, whether that's going on in any dock, and what says how many: there or not, in the corner or outside
+    pub sel: HashSet<String>,
+    mode: Sp,
+    count: Sp,
+    outside: Sp,
+    said: String,
+    // this press selects instead of opening, and where it was
+    tap: bool,
+    from: (f32, f32),
 }
 
 // an extension of a size: its width, its height, its corners, and how wide and deep its curves are
@@ -335,6 +353,26 @@ pub fn nearest(a: R, m: f32, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, u8) {
         k |= if y <= t { 2 } else { (y >= b) as u8 * 8 };
     }
     (x, y, k)
+}
+
+// how big the squares of the grid are
+pub fn square(a: R, n: f32) -> f32 {
+    a.w / ((n / 2.0).round().max(1.0) * 2.0)
+}
+// the nearest place on the grid: with either side on a line, or with its middle on one. The lines are counted from the middle
+// of the screen, so there's always one through that, and the outermost ones keep the distance from the edge
+pub fn align(a: R, n: f32, m: f32, x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
+    let z = square(a, n);
+    let one = |p: f32, len: f32, lo: f32, all: f32| {
+        let mid = lo + all / 2.0;
+        let line = |v: f32| mid + ((v - mid) / z).round() * z;
+        let (c, e) = (line(p + len / 2.0), (line(p + len)).min(lo + all - m) - len);
+        // the middle of the screen pulls harder
+        let pull = if (c - mid).abs() < 0.5 { 0.5 } else { 1.0 };
+        let l = [(line(p).max(lo + m), 1.0), (e, 1.0), (c - len / 2.0, pull)];
+        l.into_iter().min_by(|i, j| ((i.0 - p).abs() * i.1).total_cmp(&((j.0 - p).abs() * j.1))).unwrap().0
+    };
+    (one(x, w, a.x, a.w), one(y, h, a.y, a.h))
 }
 
 impl Dock {
@@ -426,6 +464,15 @@ impl Dock {
             soon: 0.0,
             shade: true,
             track: false,
+            root: z,
+            most: 4,
+            sel: HashSet::new(),
+            mode: z,
+            count: z,
+            outside: z,
+            said: String::new(),
+            tap: false,
+            from: (0.0, 0.0),
         })
     }
 
@@ -453,6 +500,111 @@ impl Dock {
         let q = self.shape(cx);
         let ((x, y), (e, b)) = (self.to_px(q.x, q.y), self.to_px(q.right(), q.bottom()));
         self.vis.to > 0.5 && (a.left as f32) < e && a.right as f32 > x && (a.top as f32) < b && a.bottom as f32 > y
+    }
+
+    // --- selecting icons
+
+    // the selected ones, in the order they're in
+    pub fn chosen(&self, cx: &Cx) -> Vec<String> {
+        let d = &cx.cfg.d;
+        // a group that's selected brings its icons along
+        let kids = d.groups.iter().filter(|g| !self.sel.contains(&format!("group:{}", g.id))).flat_map(|g| &g.items);
+        d.tabs.iter().flat_map(|t| &t.items).chain(kids).filter(|k| self.sel.contains(*k)).cloned().collect()
+    }
+    pub fn any(&self) -> bool {
+        !self.sel.is_empty()
+    }
+    pub fn has(&self, k: &str) -> bool {
+        self.sel.contains(k)
+    }
+    pub fn unselect(&mut self) {
+        self.on |= self.any();
+        self.sel.clear();
+    }
+    fn pick(&mut self, k: &str) {
+        if !self.sel.remove(k) {
+            self.sel.insert(k.into());
+        }
+    }
+    // is the mouse on one of them
+    pub fn chose(&self) -> bool {
+        matches!(&self.hot, Hit::Item(k) | Hit::Kid(k) if self.sel.contains(k))
+    }
+    // a rectangle around icons, in pixels of the screen, and what was selected before
+    pub fn lasso(&mut self, cx: &Cx, a: RECT, had: &HashSet<String>) {
+        let mut l = had.clone();
+        if !self.tucked() && self.vis.to > 0.5 && self.fall.is_none() && self.intro.is_none() {
+            let (q, b, o, n) = (self.dips(a), self.body(cx), self.off(self.scroll.x), self.unit(cx) / 2.0);
+            let hit = |x: f32, y: f32| q.x < x + n && q.right() > x - n && q.y < y + n && q.bottom() > y - n;
+            let open = self.open.as_ref().filter(|o| o.t.to > 0.5).map(|o| (self.panel(cx, &o.key).0, self.kids(cx, &o.key)));
+            for k in self.view(cx) {
+                let i = &self.its[&k];
+                let (x, y) = (b.x + i.x.to - o.0, b.y + i.y.to - o.1);
+                if hit(x, y) && b.grow(4.0).has(x, y) && !open.as_ref().is_some_and(|p| p.0.has(x, y)) {
+                    l.insert(k);
+                }
+            }
+            for (p, k) in open.iter().flat_map(|(p, l)| l.iter().map(move |k| (p, k))) {
+                let i = &self.its[k];
+                if hit(p.x + i.x.to, p.y + i.y.to) {
+                    l.insert(k.clone());
+                }
+            }
+        }
+        if l != self.sel {
+            (self.sel, self.on) = (l, true);
+        }
+    }
+    // where it says how many: in the corner, or outside where a name without a background would be, only below; and is the corner free
+    fn tally(&self, cx: &Cx) -> (R, R, bool) {
+        let (d, b, all) = (self.plate(cx), self.body(cx), self.rect());
+        let (w, h) = (cx.g.width(&self.said, 11.5, 600).ceil() + 8.0, 18.0);
+        let e = self.pads(cx).max(cx.cfg.radius * 0.35).max(6.0);
+        let q = r(d.right() - e - w, d.bottom() - h - 5.0, w, h);
+        let (o, half, lab) = (self.off(self.scroll.to), self.unit(cx) / 2.0 + 6.0, cx.cfg.labels());
+        let wide = if lab { half.max(40.0) } else { half };
+        let over = |k: &String| {
+            let i = &self.its[k];
+            let (x, y) = (b.x + i.x.to - o.0, b.y + i.y.to - o.1);
+            x - wide < q.right() && x + wide > q.x && y + half + if lab { LABEL / 2.0 } else { 0.0 } > q.y && y - half < q.bottom()
+        };
+        let free = self.foot.to == 0.0 && self.slack(cx) < 1.0 && q.x > d.x + e && !self.view(cx).iter().any(over);
+        let (side, a) = (self.inset(cx).min(d.w * 0.3), self.area());
+        let x = d.x + side + (d.w - 2.0 * side - w) * self.name_x.x;
+        let y = if d.bottom() + 4.0 + h < a.bottom() { d.bottom() + 4.0 } else { all.y - h - 4.0 };
+        (q, r(x, y, w, h), free)
+    }
+    // others that are selected too follow the one that was let go
+    fn gather_to(&mut self, cx: &mut Cx, key: &str, l: Vec<String>) {
+        let mut at = key.to_string();
+        for k in l {
+            self.free(cx, &k);
+            cx.cfg.d.beside(&k, &at, true);
+            at = k;
+        }
+        cx.dirty = true;
+        cx.out.push(Cmd::Sync);
+    }
+    fn free(&mut self, cx: &mut Cx, k: &str) {
+        if cx.cfg.d.home(k).is_some() {
+            self.eject(cx, k);
+        }
+    }
+    // the first of them becomes a group with the others
+    pub fn bunch(&mut self, cx: &mut Cx, l: &[String]) {
+        for k in &l[1..] {
+            let into = cx.cfg.d.home(&l[0]).unwrap_or(l[0].clone());
+            self.merge(cx, k, &into);
+        }
+    }
+
+    // is it being moved, and is it in the middle of the screen
+    pub fn roams(&self) -> bool {
+        matches!(self.grab, Grab::Tile { live: true, .. }) || matches!(self.grab, Grab::Move { .. }) && (self.mx - self.from.0).hypot(self.my - self.from.1) > 4.0
+    }
+    pub fn centered(&self) -> [bool; 2] {
+        let (g, a) = (self.aimed().mid(), self.area().mid());
+        [(g.0 - a.0).abs() < 1.0, (g.1 - a.1).abs() < 1.0]
     }
 
     // screens were added, removed or changed
@@ -507,6 +659,14 @@ impl Dock {
     }
     // --- the dock's name
 
+    // what's behind it; one that hangs from the edge of the screen is a single piece
+    fn back(&self, cx: &Cx) -> usize {
+        match cx.cfg.name_back {
+            b if self.rooted(cx) && (b == BUMP || self.nook.edge == 1) => FULL,
+            b => b,
+        }
+    }
+
     // the height it takes
     fn cap(&self, cx: &Cx) -> f32 {
         self.px(cx.cfg.name_size + 18.0)
@@ -516,7 +676,7 @@ impl Dock {
     }
     // outside the background it stays clear of the round corners
     fn inset(&self, cx: &Cx) -> f32 {
-        cx.cfg.radius.max(8.0) * 0.8 + if cx.cfg.name_back == BUMP { 8.0 } else { 0.0 }
+        cx.cfg.radius.max(8.0) * 0.8 + if self.back(cx) == BUMP { 8.0 } else { 0.0 }
     }
     // the part of the dock that has a background
     fn plate(&self, cx: &Cx) -> R {
@@ -525,9 +685,9 @@ impl Dock {
         r(d.x, d.y + up, d.w, d.h - up)
     }
     fn title_box(&self, cx: &Cx) -> R {
-        let (d, p, c) = (self.rect(), self.pads(cx), &cx.cfg);
+        let (d, p) = (self.rect(), self.pads(cx));
         let y = d.y + p * (1.0 - self.out.x);
-        if c.name_back == FULL {
+        if self.back(cx) == FULL {
             return r(d.x + p + 8.0, y, d.w - 2.0 * p - 16.0, self.cap(cx));
         }
         let e = self.inset(cx).min(d.w * 0.3);
@@ -537,7 +697,7 @@ impl Dock {
     // the part of that the letters are in: on the full background they can be anywhere along the top
     fn title_spot(&self, cx: &Cx) -> R {
         let q = self.title_box(cx);
-        if cx.cfg.name_back != FULL {
+        if self.back(cx) != FULL {
             return q.grow(-6.0);
         }
         let all = q.w + 24.0;
@@ -604,7 +764,7 @@ impl Dock {
         let p = self.pads(cx);
         let mut w = 2.0 * p + cols * cw;
         if c.d.title_on {
-            w = w.max(self.name_wide(cx) + 2.0 * p.max(if c.name_back == FULL { 0.0 } else { self.inset(cx) }));
+            w = w.max(self.name_wide(cx) + 2.0 * p.max(if self.back(cx) == FULL { 0.0 } else { self.inset(cx) }));
         }
         if c.d.tabs_on {
             w = w.max(150.0);
@@ -769,6 +929,31 @@ impl Dock {
         [if d.ext_w > 0.0 { d.ext_w } else { w }, if d.ext_h > 0.0 { d.ext_h } else { h }, d.ext_round.unwrap_or(k), d.ext_curve.unwrap_or(x), d.ext_deep.unwrap_or(y)]
     }
 
+    // does it hang from the edge when it's open too
+    fn rooted(&self, cx: &Cx) -> bool {
+        cx.cfg.ext_open && self.mini && cx.cfg.d.mini_mode == EXT
+    }
+    // how much of that there is right now: none once it's pulled off
+    fn grip(&self, cx: &Cx) -> f32 {
+        let (p, a) = (self.plate(cx), self.nook.a);
+        let far = [p.x - a.x, p.y - a.y, a.right() - p.right(), a.bottom() - p.bottom()][self.nook.edge].abs();
+        self.root.x.clamp(0.0, 1.0) * self.brim.x.clamp(0.0, 1.0) * (1.0 - far / 40.0).clamp(0.0, 1.0)
+    }
+    // is the button as long as the dock
+    fn same(&self, cx: &Cx) -> bool {
+        cx.cfg.mini_match && cx.cfg.d.mini_mode != FLOAT
+    }
+    // how many icons fit in a row on it then
+    fn room(&self, cx: &Cx) -> usize {
+        let q = self.nook.q;
+        let u = self.unit_isle.min(q.w.min(q.h) / 0.72).max(1.0);
+        if self.same(cx) {
+            ((q.w.max(q.h) / u - 0.2) / 0.72).floor().clamp(1.0, 12.0) as usize
+        } else {
+            4
+        }
+    }
+
     // the nearest edge is found again each time, so it's right on any screen
     fn find_nook(&self, cx: &Cx) -> Nook {
         let (c, d) = (&cx.cfg, &cx.cfg.d);
@@ -794,6 +979,8 @@ impl Dock {
             ISLE if d.isle_h > 0.0 => d.isle_h,
             _ => z,
         };
+        // as long as the dock, as far as that still looks like a button; how deep it is stays its own
+        let long = if self.same(cx) { if side { self.h.to } else { self.w.to }.min(if side { a.h } else { a.w } * 0.6).max(long) } else { long };
         let (long, z) = (self.px(long), self.px(z));
         let (w, h, mx, my) = if side { (z, long, m, end) } else { (long, z, end, m) };
         let (lo, hi) = ((a.x + mx, a.y + my), (a.right() - mx - w, a.bottom() - my - h));
@@ -819,7 +1006,8 @@ impl Dock {
     // the background there is right now, on its way between the button and the dock
     fn shape(&self, cx: &Cx) -> R {
         let (t, p) = (self.t(), self.plate(cx));
-        if t >= 1.0 {
+        let g = self.grip(cx);
+        if t >= 1.0 && g <= 0.001 {
             return p;
         }
         let (b, k) = (self.button(), self.brim.x.clamp(0.0, 1.0));
@@ -829,7 +1017,7 @@ impl Dock {
             // and that's when its curves are gone
             let n = (1.0 - self.loose() / 60.0).max(0.0) * (mix(self.ext(cx)[2], cx.cfg.radius, t) + 6.0);
             let o = ((t - STAY) / (1.0 - STAY)).clamp(0.0, 1.0);
-            let o = o * o * (3.0 - 2.0 * o);
+            let o = o * o * (3.0 - 2.0 * o) * (1.0 - g);
             let side = |was: f32, b: f32, p: f32| mix(was, mix(b, p, o), k);
             let (e, f) = (c.right(), c.bottom());
             match self.nook.edge {
@@ -863,7 +1051,8 @@ impl Dock {
             2 => (x - o, y),
             _ => (x, y - o),
         };
-        b.blend(&r(x - z / 2.0, y - z / 2.0, z, z), k)
+        // icons in a row have all of it
+        b.blend(&r(x - z / 2.0, y - z / 2.0, z, z), k * (1.0 - self.isle.x.clamp(0.0, 1.0)))
     }
     // where it's going
     fn aimed(&self) -> R {
@@ -906,11 +1095,13 @@ impl Dock {
         let ((x2, y2, m2), (x3, y3, m3), f) = (self.slot(i.min(3), n.min(4), z), self.slot(i.min(8), n, z), self.grid.x.clamp(0.0, 1.0));
         let (dx, dy, m) = (mix(x2, x3, f), mix(y2, y3, f), mix(m2, m3, f));
         // in a row on an island, along whichever way that's long
-        let k = n.clamp(1, 4);
+        let k = n.clamp(1, self.most);
         let q = self.nook.q;
         // as big as they'd be anyway, unless the island is too small for that
         let u = self.unit_isle.min(q.w.min(q.h) / 0.72).min(q.w.max(q.h) / (k as f32 * 0.72 + 0.2)) * z / q.w.min(q.h).max(1.0);
-        let o = (i.min(k - 1) as f32 - (k - 1) as f32 / 2.0) * u * 0.72;
+        // on a long one they move apart a bit
+        let gap = if self.most == 4 { 0.72 } else { (q.w.max(q.h) * 0.88 / k as f32 / self.unit_isle.max(1.0)).clamp(0.72, 1.1) };
+        let o = (i.min(k - 1) as f32 - (k - 1) as f32 / 2.0) * u * gap;
         let more = (q.w - q.h).abs();
         let (kx, ky) = if more < 12.0 {
             let side = self.nook.edge % 2 == 0;
@@ -920,14 +1111,17 @@ impl Dock {
         };
         let p = self.isle.x.clamp(0.0, 1.0);
         let on = |v: bool| v as u8 as f32;
-        (x + mix(dx, o * kx, p), y + mix(dy, o * ky, p), mix(m, u * 0.56, p), mix(if i < 4 { 1.0 } else { on(i < 9) * f }, on(i < 4), p))
+        (x + mix(dx, o * kx, p), y + mix(dy, o * ky, p), mix(m, u * 0.56, p), mix(if i < 4 { 1.0 } else { on(i < 9) * f }, on(i < self.most), p))
     }
 
     // where the dock opens at an edge
     fn berth(&self, cx: &Cx, w: f32, h: f32) -> (f32, f32) {
         let Nook { q, edge, a } = self.find_nook(cx);
         let m = cx.cfg.margin;
-        let (l, t, e, b) = (a.x + m, a.y + m, a.right() - m - w, a.bottom() - m - h);
+        // one that hangs there is right at the edge, with room for its curves beside it
+        let (z, m) = if self.rooted(cx) { (0.0, m.max(self.ext(cx)[3] * GROWN)) } else { (m, m) };
+        let (mx, my) = if edge % 2 == 0 { (z, m) } else { (m, z) };
+        let (l, t, e, b) = (a.x + mx, a.y + my, a.right() - mx - w, a.bottom() - my - h);
         let (x, y) = q.mid();
         // the search opens downwards
         let (x, y) = (x - w / 2.0, self.below.unwrap_or(y - h / 2.0));
@@ -992,7 +1186,9 @@ impl Dock {
         self.unit_isle = self.tile_size(cx);
         let q = self.nook.q;
         self.tile = [q.x, q.y, q.w, q.h].map(Sp::at);
-        self.isle.set((cx.cfg.d.mini_mode == ISLE) as u8 as f32);
+        self.most = self.room(cx);
+        self.isle.set((cx.cfg.d.mini_mode == ISLE || self.same(cx)) as u8 as f32);
+        self.root.set(self.rooted(cx) as u8 as f32);
         self.brim.set((cx.cfg.d.mini_mode == EXT) as u8 as f32);
         self.grid.set(self.dense(cx));
     }
@@ -1019,7 +1215,7 @@ impl Dock {
     // a click somewhere on the screen
     pub fn aside(&mut self, cx: &mut Cx, p: POINT) {
         let (x, y) = ((p.x - self.org.0) as f32 / self.s, (p.y - self.org.1) as f32 / self.s);
-        if self.spread() && matches!(self.grab, Grab::No) && !self.near(cx, x, y) {
+        if self.spread() && matches!(self.grab, Grab::No) && !cx.picking && !self.near(cx, x, y) {
             self.furl(cx);
         }
     }
@@ -1030,8 +1226,9 @@ impl Dock {
         }
         self.since += dt;
         let shut = self.tucked();
-        let inside = if shut { matches!(self.hot, Hit::Mini | Hit::Rim(_)) } else { self.near(cx, self.mx, self.my) };
-        let idle = matches!(self.grab, Grab::No) && self.edit.is_none() && !cx.busy;
+        let inside = if shut { matches!(self.hot, Hit::Mini | Hit::Rim(_) | Hit::Small(_)) } else { self.near(cx, self.mx, self.my) };
+        // while icons are being selected an open one stays that way
+        let idle = matches!(self.grab, Grab::No) && self.edit.is_none() && !cx.busy && (shut || !cx.picking);
         let want = if self.lured { shut } else { cx.cfg.hover() && idle && shut == inside };
         if !want {
             self.wait = 0.0;
@@ -1056,6 +1253,8 @@ impl Dock {
     }
     fn stow(&mut self, cx: &Cx, dt: f32) -> bool {
         let mut mv = self.wide.step(dt, if self.wide.to > 0.0 { 15.0 * cx.cfg.mini_in } else { 18.0 * cx.cfg.mini_out });
+        self.root.to = self.rooted(cx) as u8 as f32;
+        mv |= self.root.step(dt, 19.0);
         if !self.mini {
             return mv;
         }
@@ -1064,6 +1263,7 @@ impl Dock {
         let q = self.nook.q;
         self.soon = (self.soon - dt).max(0.0);
         let k = match self.grab {
+            Grab::Tile { live: true, .. } if cx.cfg.grid_on => 34.0,
             Grab::Tile { live: true, .. } | Grab::Grow { .. } => 60.0,
             _ if self.soon > 0.0 => 9.0,
             _ => 19.0,
@@ -1076,27 +1276,30 @@ impl Dock {
             }
             mv |= v.step(dt, k);
         }
-        self.isle.to = (cx.cfg.d.mini_mode == ISLE) as u8 as f32;
+        self.most = self.room(cx);
+        self.isle.to = (cx.cfg.d.mini_mode == ISLE || self.same(cx)) as u8 as f32;
         self.brim.to = (cx.cfg.d.mini_mode == EXT) as u8 as f32;
         self.grid.to = self.dense(cx);
-        self.glow.to = matches!(self.hot, Hit::Mini | Hit::Rim(_)) as u8 as f32;
+        self.glow.to = matches!(self.hot, Hit::Mini | Hit::Rim(_) | Hit::Small(_)) as u8 as f32;
         self.push.to = matches!(self.grab, Grab::Tile { live: false, .. }) as u8 as f32;
         mv | self.isle.step(dt, 19.0) | self.brim.step(dt, 19.0) | self.grid.step(dt, 19.0) | self.glow.step(dt, 26.0) | self.push.step(dt, 34.0)
     }
     // where an extension runs into the edge; the curves go into the dock's sides as those move out, or while it's pulled off
     fn hang(&self, cx: &Cx) -> Option<[f32; 4]> {
         let (Nook { edge, a, .. }, [_, h, _, x, y]) = (self.nook, self.ext(cx));
-        let y = y.min(h);
-        let k = self.brim.x.clamp(0.0, 1.0) * (1.0 - self.t() / STAY).max(0.0) * (1.0 - self.loose() / 40.0).max(0.0);
+        let (t, g, p) = (self.t(), self.grip(cx), self.plate(cx));
+        let more = mix(1.0, GROWN, t * g);
+        let (x, y) = (x * more, (y * more).min(mix(h, if edge % 2 == 0 { p.w } else { p.h } * 0.7, t * g)));
+        let k = self.brim.x.clamp(0.0, 1.0) * (1.0 - t / STAY).max(g) * (1.0 - self.loose() / 40.0).max(0.0);
         let at = [a.x, a.y, a.right(), a.bottom()][edge];
         (x * k > 0.5 && y * k > 0.5).then_some([at, edge as f32, x * k, y * k])
     }
     // what's behind the edge isn't drawn; once it's off the edge its shadow has room again
-    fn hidden(&self, cur: &R) -> Option<R> {
+    fn hidden(&self, cx: &Cx, cur: &R) -> Option<R> {
         let (Nook { edge, a, .. }, t) = (self.nook, self.t());
         let off = [cur.x - a.x, cur.y - a.y, a.right() - cur.right(), a.bottom() - cur.bottom()][edge];
         let more = if off > 0.0 { off * 4.0 + ((t - 0.8) * 5.0).max(0.0) * SHADOW } else { 0.0 };
-        (t < 1.0 && self.brim.x > 0.002).then(|| a.grow(more))
+        ((t < 1.0 || self.grip(cx) > 0.001) && self.brim.x > 0.002).then(|| a.grow(more))
     }
 
     // an icon that's there, or a group with any that are
@@ -1384,6 +1587,7 @@ impl Dock {
                 it.a.to = 1.0;
             }
         }
+        self.sel.retain(|k| ents.iter().any(|e| e.0 == *k));
         if self.open.as_ref().is_some_and(|o| !seen_group(cx, &seen, &o.key)) {
             self.fold();
         }
@@ -1786,6 +1990,9 @@ impl Dock {
                         if let Some(e) = cx.ents.iter_mut().find(|e| e.key == k) {
                             e.key = to.clone();
                         }
+                        if let Some(p) = c.spots.remove(&k.to_lowercase()) {
+                            c.spots.insert(to.to_lowercase(), p);
+                        }
                         if let Some(p) = cx.pics.remove(&k) {
                             cx.pics.insert(to.clone(), p);
                         }
@@ -1874,11 +2081,22 @@ impl Dock {
             if cx.cfg.sizing && !cx.cfg.locked() && far.iter().all(|f| *f > -7.0) {
                 // at an edge of the screen not the side that's there
                 let mode = cx.cfg.d.mini_mode;
-                let can = |i: usize| mode == FLOAT || i != self.nook.edge;
+                // nor its ends, when it's as long as the dock
+                let can = |i: usize| mode == FLOAT || i != self.nook.edge && !(self.same(cx) && i % 2 != self.nook.edge % 2);
                 let on = |d: f32| (0..4).filter(|i| can(*i) && far[*i] < d).map(|i| 1u8 << i).sum::<u8>();
                 if on(3.0) != 0 {
                     // corners reach further
                     return Hit::Rim(on(9.0));
+                }
+            }
+            if cx.cfg.mini_click {
+                let (keys, b) = (self.view(cx), self.seat());
+                let on = |i: usize| {
+                    let (x, y, m, there) = self.perch(b, i, keys.len());
+                    there > 0.5 && (mx - x).abs().max((my - y).abs()) < m / 2.0 + 2.0
+                };
+                if let Some(i) = (0..keys.len()).find(|i| on(*i)) {
+                    return Hit::Small(keys[i].clone());
                 }
             }
             return if self.reach(cx).has(mx, my) { Hit::Mini } else { Hit::Out };
@@ -1900,7 +2118,7 @@ impl Dock {
         }
         let named = cx.cfg.d.title_on && self.vis.to > 0.5 && self.title_box(cx).has(mx, my);
         // all the way at a side it leaves that side's handle free
-        if named && cx.cfg.name_back != FULL && mx - d.x >= 4.0 && d.right() - mx >= 4.0 {
+        if named && self.back(cx) != FULL && mx - d.x >= 4.0 && d.right() - mx >= 4.0 {
             return Hit::Title;
         }
         // how far outside its outline, round corners and all
@@ -1931,7 +2149,13 @@ impl Dock {
                         e |= 1 << i;
                     }
                 }
-                return Hit::Edge(e);
+                // not the side it hangs from
+                if self.rooted(cx) {
+                    e &= !(1 << self.nook.edge);
+                }
+                if e != 0 {
+                    return Hit::Edge(e);
+                }
             }
         }
         if far_out > 0.0 {
@@ -1950,7 +2174,7 @@ impl Dock {
         }
         let b = self.body(cx);
         if b.has(mx, my) {
-            let (hw, hh) = (cx.cfg.icon / 2.0 + 2.0, self.cell(cx).1 / 2.0 - (cx.cfg.gap / 2.0 - 2.0).max(0.0));
+            let (hw, hh) = (cx.cfg.icon / 2.0 + if cx.picking { 9.0 } else { 2.0 }, self.cell(cx).1 / 2.0 - (cx.cfg.gap / 2.0 - 2.0).max(0.0));
             let o = self.off(self.scroll.x);
             let (x, y) = (mx - b.x + o.0, my - b.y + o.1);
             for k in self.view(cx) {
@@ -2042,7 +2266,12 @@ impl Dock {
             Grab::Tile { ox, oy, sx, sy, live } => {
                 *live |= (mx - *sx).hypot(my - *sy) > 6.0 && !cx.cfg.locked();
                 if *live {
-                    let (x, y) = (mx - *ox, my - *oy);
+                    let (mut x, mut y) = (mx - *ox, my - *oy);
+                    if cx.cfg.grid_on {
+                        let ((px, py), q) = (self.to_px(x, y), self.nook.q);
+                        (x, y) = align(self.dips(work(px, py)), cx.cfg.grid_n, cx.cfg.margin, x - q.w / 2.0, y - q.h / 2.0, q.w, q.h);
+                        (x, y) = (x + q.w / 2.0, y + q.h / 2.0);
+                    }
                     cx.cfg.d.mini_at = Some(self.to_px(x, y));
                 }
             }
@@ -2088,6 +2317,10 @@ impl Dock {
                     return;
                 }
                 let key = key.clone();
+                if self.tap {
+                    // what's selected goes along
+                    self.sel.insert(key.clone());
+                }
                 if let Some(home) = cx.cfg.d.home(&key) {
                     let (a, cols) = self.panel(cx, &home);
                     if a.grow(8.0).has(mx, my) {
@@ -2185,7 +2418,7 @@ impl Dock {
         let (cols, rows, cw, ch, _) = self.grid(cx, keys.len());
         let (c, l) = ((x.max(0.0) / cw) as usize, (y.max(0.0) / ch) as usize);
         let to = if self.side { c / cols * cols * rows + l.min(rows - 1) * cols + c % cols } else { l * cols + c.min(cols - 1) }.min(keys.len() - 1);
-        let onto = keys.get(to).filter(|_| to != now && gid(key).is_none()).filter(|k| {
+        let onto = keys.get(to).filter(|k| to != now && gid(key).is_none() && !(self.sel.contains(key) && self.sel.contains(*k))).filter(|k| {
             let i = &self.its[*k];
             (i.x.to - x).hypot(i.y.to - y) < cx.cfg.icon * 0.36
         });
@@ -2263,6 +2496,9 @@ impl Dock {
         let z = self.whole();
         cx.cfg.d.stick = 0;
         let (mut x, mut y) = (x.min(z.right() - 40.0).max(z.x - w + 40.0), y.min(z.bottom() - 40.0).max(z.y - h + 40.0));
+        if cx.cfg.grid_on {
+            (x, y) = align(self.area(), cx.cfg.grid_n, cx.cfg.margin, x, y, w, h);
+        }
         if cx.cfg.edge_snap {
             (x, y, cx.cfg.d.stick) = self.edge(cx, x, y, w, h);
         }
@@ -2341,7 +2577,10 @@ impl Dock {
             return;
         }
         let (mx, my) = (self.mx, self.my);
+        let ctrl = held(VK_CONTROL.0);
+        (self.from, self.tap) = ((mx, my), ctrl || cx.picking);
         if self.tucked() {
+            self.opened = dbl;
             let (x, y) = self.nook.q.mid();
             self.grab = match self.hot {
                 Hit::Rim(edge) if cx.cfg.d.mini_mode != FLOAT => {
@@ -2349,13 +2588,13 @@ impl Dock {
                     Grab::Grow { edge, size: 0.0, at: if self.nook.edge % 2 == 0 { (q.h, q.w) } else { (q.w, q.h) }, sx: mx, sy: my }
                 }
                 Hit::Rim(edge) => Grab::Grow { edge, size: self.tile_size(cx), at: self.to_px(x, y), sx: mx, sy: my },
-                Hit::Mini => Grab::Tile { ox: mx - x, oy: my - y, sx: mx, sy: my, live: false },
+                Hit::Mini | Hit::Small(_) => Grab::Tile { ox: mx - x, oy: my - y, sx: mx, sy: my, live: false },
                 _ => return,
             };
             return crate::hold(self.surf.h);
         }
         if self.finding {
-            if let Hit::Item(k) = &self.hot {
+            if let (Hit::Item(k), false) = (&self.hot, self.tap) {
                 self.its.get_mut(k).unwrap().press.to = 1.0;
                 self.chosen = Some(k.clone());
                 return crate::hold(self.surf.h);
@@ -2405,13 +2644,15 @@ impl Dock {
                 let a = self.panel(cx, &cx.cfg.d.home(&key).unwrap()).0;
                 let it = self.its.get_mut(&key).unwrap();
                 it.press.to = 1.0;
-                if dbl && !cx.cfg.single {
+                if dbl && !cx.cfg.single && !self.tap {
                     desk::open(key.clone(), false);
                 }
                 self.opened |= dbl;
                 Grab::Item { ox: mx - a.x - it.x.x, oy: my - a.y - it.y.x, key, sx: mx, sy: my, live: false }
             }
             _ if held(VK_MENU.0) && free => hand,
+            // a rectangle around icons
+            Hit::Empty | Hit::Title if ctrl => return cx.out.push(Cmd::Band),
             Hit::Title if dbl => return self.start(cx, What::Title),
             Hit::Chip(i) if dbl => return self.start(cx, What::Chip(i)),
             Hit::Chip(i) => {
@@ -2424,7 +2665,7 @@ impl Dock {
                 let o = self.off(self.scroll.x);
                 let it = self.its.get_mut(&key).unwrap();
                 it.press.to = 1.0;
-                if dbl && !cx.cfg.single && gid(&key).is_none() {
+                if dbl && !cx.cfg.single && !self.tap && gid(&key).is_none() {
                     self.opened = true;
                     desk::open(key.clone(), false);
                 }
@@ -2433,7 +2674,12 @@ impl Dock {
                 Grab::Item { ox: mx - b.x + o.0 - it.x.x, oy: my - b.y + o.1 - it.y.x, key, sx: mx, sy: my, live: false }
             }
             _ if free => hand,
-            _ => return,
+            _ => {
+                if cx.picking {
+                    cx.out.push(Cmd::Unselect);
+                }
+                return;
+            }
         };
         crate::hold(self.surf.h);
     }
@@ -2456,13 +2702,31 @@ impl Dock {
             Grab::Item { key, live, .. } => {
                 let aim = std::mem::take(&mut self.aim);
                 if live {
+                    // the others that are selected do the same
+                    let mut rest = if self.sel.contains(&key) { self.chosen(cx) } else { vec![] };
+                    rest.retain(|k| *k != key);
+                    let sel = self.sel.contains(&key);
                     if let Hit::Chip(i) = self.at(cx, self.mx, self.my) {
                         self.to_tab(cx, &key, i);
+                        rest.iter().for_each(|k| self.to_tab(cx, k, i));
                     } else if let (true, Some(k)) = (aim.ready, aim.onto) {
                         self.merge(cx, &key, &k);
+                        for q in rest.iter().filter(|q| gid(q).is_none() && **q != k) {
+                            self.free(cx, q);
+                            let into = cx.cfg.d.home(&key).unwrap_or(k.clone());
+                            self.merge(cx, q, &into);
+                        }
                     } else if aim.live {
                         self.reorder(cx, &key, aim.to);
+                        if !rest.is_empty() {
+                            self.gather_to(cx, &key, rest);
+                        }
                     }
+                    if sel {
+                        cx.out.push(Cmd::Follow(key));
+                    }
+                } else if self.tap {
+                    self.pick(&key);
                 } else if gid(&key).is_some() {
                     if !self.opened {
                         self.unfold(cx, &key);
@@ -2472,6 +2736,10 @@ impl Dock {
                 }
             }
             Grab::Move { .. } => {
+                // a click beside the icons
+                if cx.picking && (self.mx - self.from.0).hypot(self.my - self.from.1) < 4.0 {
+                    cx.out.push(Cmd::Unselect);
+                }
                 self.rescale();
                 if self.peek && !cx.cfg.d.tabs_hide {
                     self.peek = false;
@@ -2507,7 +2775,14 @@ impl Dock {
                     self.tether(cx);
                 }
             }
-            Grab::Tile { live: false, .. } => self.widen(cx),
+            Grab::Tile { live: false, .. } => match self.hot.clone() {
+                Hit::Small(k) if gid(&k).is_none() => {
+                    if !self.opened {
+                        desk::open(k, false);
+                    }
+                }
+                _ => self.widen(cx),
+            },
             Grab::Tile { .. } => {
                 let (x, y) = self.find_nook(cx).q.mid();
                 cx.cfg.d.mini_at = Some(self.to_px(x, y));
@@ -2572,13 +2847,13 @@ impl Dock {
                 m.push(e("Rename Group", "\u{E8AC}", Cmd::Rename(What::Group(k.clone()))));
                 if cx.cfg.d.tabs_on && cx.cfg.d.tabs.len() > 1 {
                     let kids = cx.cfg.d.tabs.iter().enumerate().map(|(i, t)| e(&t.name, "", Cmd::ToTab(k.clone(), i)).tick(i == cx.cfg.d.tab)).collect();
-                    m.push(e("Move to tab", "\u{E8DE}", Cmd::Nothing).kids(kids));
+                    m.push(e("Move To Tab", "\u{E8DE}", Cmd::Nothing).kids(kids));
                 }
                 if cx.cfg.docks.len() > 1 {
-                    m.push(e("Move to dock", "\u{E8AB}", Cmd::Nothing).kids(docks(cx, &k)));
+                    m.push(e("Move To Dock", "\u{E8AB}", Cmd::Nothing).kids(docks(cx, &k)));
                 }
                 if cx.cfg.desk {
-                    m.push(e("Put back on the desktop", "\u{E738}", Cmd::Put(k.clone(), cx.cfg.at, false)));
+                    m.push(e("Put On Desktop", "\u{E738}", Cmd::Put(k.clone(), cx.cfg.at, false)));
                 }
                 m.push(e("Ungroup", "\u{E7A7}", Cmd::Ungroup(k)));
                 m.push(Entry::line());
@@ -2607,19 +2882,19 @@ impl Dock {
                 }
                 if cx.cfg.d.tabs_on && cx.cfg.d.tabs.len() > 1 {
                     let kids = cx.cfg.d.tabs.iter().enumerate().map(|(i, t)| e(&t.name, "", Cmd::ToTab(k.clone(), i)).tick(i == cx.cfg.d.tab)).collect();
-                    m.push(e("Move to tab", "\u{E8DE}", Cmd::Nothing).kids(kids));
+                    m.push(e("Move To Tab", "\u{E8DE}", Cmd::Nothing).kids(kids));
                 }
                 if cx.cfg.docks.len() > 1 {
-                    m.push(e("Move to dock", "\u{E8AB}", Cmd::Nothing).kids(docks(cx, &k)));
+                    m.push(e("Move To Dock", "\u{E8AB}", Cmd::Nothing).kids(docks(cx, &k)));
                 }
                 let more = (0..cx.cfg.docks.len()).any(|i| i != cx.cfg.at && cx.cfg.dock(i).has(&k));
                 if more {
-                    m.push(e("Remove From This Dock", "\u{E738}", Cmd::Put(k.clone(), cx.cfg.at, false)));
+                    m.push(e("Remove", "\u{E738}", Cmd::Put(k.clone(), cx.cfg.at, false)));
                 } else if cx.cfg.desk {
-                    m.push(e("Put back on the desktop", "\u{E738}", Cmd::Put(k.clone(), cx.cfg.at, false)));
+                    m.push(e("Put On Desktop", "\u{E738}", Cmd::Put(k.clone(), cx.cfg.at, false)));
                 }
                 if cx.cfg.d.home(&k).is_some() {
-                    m.push(e("Take Out Of The Group", "\u{E7A7}", Cmd::Eject(k.clone())));
+                    m.push(e("Remove From Group", "\u{E7A7}", Cmd::Eject(k.clone())));
                 }
                 if !sys {
                     m.push(e("Delete", "\u{E74D}", Cmd::Delete(k.clone())).red());
@@ -2642,7 +2917,7 @@ impl Dock {
                 }
                 m.push(Entry::line());
                 m.push(e("Hide Tabs", "\u{ED1A}", Cmd::Flag(crate::Flag::Tabs)));
-                m.push(e("Only Show At The Top Edge", "\u{E7B3}", Cmd::Flag(crate::Flag::TabsHide)).flip(cx.cfg.d.tabs_hide));
+                m.push(e("Auto-Hide Tabs", "\u{E7B3}", Cmd::Flag(crate::Flag::TabsHide)).flip(cx.cfg.d.tabs_hide));
             }
             _ => {
                 let c = &cx.cfg;
@@ -2660,14 +2935,15 @@ impl Dock {
                 m.extend(cx.undos());
                 let (n, i) = if c.locked() { ("Unlock", "\u{E785}") } else { ("Lock", "\u{E72E}") };
                 m.push(e(n, i, Cmd::Flag(crate::Flag::Lock)));
+                m.push(e("Snap To Grid", "\u{F0E2}", Cmd::Flag(crate::Flag::Grid)).flip(c.grid_on));
                 if c.d.mini {
-                    m.push(e("Turn Into Normal Dock", "\u{E740}", Cmd::Flag(crate::Flag::Mini)));
+                    m.push(e("Normal Dock", "\u{E740}", Cmd::Flag(crate::Flag::Mini)));
                     let mut l: Vec<Entry> = MINIS.iter().enumerate().map(|(i, n)| e(n, "", Cmd::Mini(i)).one(c.d.mini_mode == i)).collect();
                     l.push(Entry::line());
-                    l.push(e("Open When Pointing At It", "", Cmd::Flag(crate::Flag::MiniHover)).flip(c.hover()));
+                    l.push(e("Open On Hover", "", Cmd::Flag(crate::Flag::MiniHover)).flip(c.hover()));
                     m.push(e("Minidock Style", "\u{E80A}", Cmd::Nothing).kids(l));
                 } else {
-                    m.push(e("Turn Into Minidock", "\u{E73F}", Cmd::Flag(crate::Flag::Mini)));
+                    m.push(e("Minidock", "\u{E73F}", Cmd::Flag(crate::Flag::Mini)));
                 }
                 m.push(Entry::line());
                 let bg = ["Solid", "Acrylic", "Liquid Glass"].iter().enumerate().map(|(i, n)| e(n, "", Cmd::Mode(i)).one(c.mode == i)).collect();
@@ -2768,14 +3044,19 @@ impl Dock {
                 slow = if i.kind == 1 { 5.5 } else { 12.0 };
             }
             _ => {
-                let k = if follow { 60.0 } else { 19.0 };
+                // from one line of the grid to the next it glides
+                let k = match follow {
+                    true if cx.cfg.grid_on && matches!(self.grab, Grab::Move { .. }) => 34.0,
+                    true => 60.0,
+                    _ => 19.0,
+                };
                 for s in [&mut self.x, &mut self.y, &mut self.w, &mut self.h, &mut self.top, &mut self.foot] {
                     roam |= s.step(dt, k);
                 }
             }
         }
         roam |= intro.is_some();
-        self.out.to = (cx.cfg.name_back != FULL) as u8 as f32;
+        self.out.to = (self.back(cx) != FULL) as u8 as f32;
         self.name_w.to = self.name_wide(cx);
         if self.name_w.x == 0.0 {
             self.name_w.set(self.name_w.to);
@@ -2884,6 +3165,8 @@ impl Dock {
         let (drop, onto) = (self.drop.clone(), self.aim.onto.clone().filter(|_| self.aim.ready));
         let speed = if self.home > 0.0 { 8.0 } else { 20.0 };
         for (k, it) in self.its.iter_mut() {
+            it.sel.to = self.sel.contains(k) as u8 as f32;
+            mv |= it.sel.step(dt, 28.0);
             if let Grab::Item { key, ox, oy, live: true, .. } = &self.grab {
                 if key == k {
                     let (x0, y0) = match pan {
@@ -2898,7 +3181,7 @@ impl Dock {
                     continue;
                 }
             }
-            let on = matches!(&hot, Hit::Item(h) | Hit::Kid(h) if h == k) && !matches!(self.grab, Grab::Item { live: true, .. });
+            let on = matches!(&hot, Hit::Item(h) | Hit::Kid(h) | Hit::Small(h) if h == k) && !matches!(self.grab, Grab::Item { live: true, .. });
             let onto = onto.as_ref() == Some(k);
             it.hov.to = if self.finding { picked.as_ref() == Some(k) } else { on || onto || drop.as_ref() == Some(k) } as u8 as f32;
             if onto {
@@ -2924,6 +3207,19 @@ impl Dock {
             true
         });
 
+        self.mode.to = cx.picking as u8 as f32;
+        let n = self.sel.len();
+        if n > 0 {
+            self.said = format!("{n} item{} selected", if n == 1 { "" } else { "s" });
+        }
+        self.count.to = (n > 0) as u8 as f32;
+        if n > 0 && !self.tucked() {
+            self.outside.to = !self.tally(cx).2 as u8 as f32;
+        }
+        if self.count.x < 0.01 {
+            self.outside.set(self.outside.to);
+        }
+        mv |= self.mode.step(dt, 24.0) | self.count.step(dt, 24.0) | self.outside.step(dt, 20.0);
         self.mark.to = self.picked as u8 as f32;
         mv |= self.mark.step(dt, 28.0);
 
@@ -2997,10 +3293,20 @@ impl Dock {
     fn region(&mut self, cx: &Cx, roam: bool, pan: Option<R>) {
         let all = r(0.0, 0.0, self.surf.w as f32 / self.s, self.surf.ht as f32 / self.s);
         let big = self.fall.is_some() || self.home > 0.0;
-        let part = self.t() < 1.0;
+        let root = self.grip(cx) > 0.001;
+        let part = self.t() < 1.0 || root;
         let mut a = if part { self.shape(cx) } else { self.rect() }.grow(if self.shade { SHADOW } else { 9.0 });
         if part {
             a = a.join(&self.reach(cx).grow(if self.shade { SHADOW } else { 0.0 } + if cx.cfg.d.mini_mode == EXT { self.ext(cx)[3] } else { 0.0 }));
+        }
+        if root {
+            a = a.grow(self.ext(cx)[3] * GROWN);
+        }
+        if self.mark.x > 0.01 || self.mark.to > 0.0 {
+            a = a.grow(12.0);
+        }
+        if self.count.x > 0.01 || self.count.to > 0.0 {
+            a = a.join(&self.tally(cx).1.grow(2.0));
         }
         if self.hot != Hit::Out || self.tip.x > 0.01 {
             let d = self.aimed();
@@ -3080,7 +3386,9 @@ impl Dock {
     fn icon(&self, cx: &mut Cx, k: &str, o: (f32, f32), dx: f32, op: f32, p: &Pal, lifted: bool, from: Option<(f32, f32, f32)>) {
         let Some(it) = self.its.get(k) else { return };
         let (n, lab) = (self.unit(cx), cx.cfg.labels());
-        let a = it.a.x.clamp(0.0, 1.0) * op;
+        // the others that go along with the one in hand
+        let left = matches!(&self.grab, Grab::Item { key, live: true, .. } if key != k && self.sel.contains(key) && self.sel.contains(k));
+        let a = it.a.x.clamp(0.0, 1.0) * op * if left { 0.35 } else { 1.0 };
         if a < 0.01 {
             return;
         }
@@ -3090,15 +3398,33 @@ impl Dock {
         let (x, iy, n) = from.map_or((x, iy, n), |f| (mix(f.0, x, t), mix(f.1, iy, t), mix(f.2, n, t)));
         let g = cx.g.clone();
         let h = it.hov.x;
+        let hw = n / 2.0 + 7.0;
+        let q = r(x - hw, iy - hw, hw * 2.0, hw * 2.0 + if lab { LABEL } else { 0.0 });
+        let q = if lab { r(x - hw.max(38.0), q.y, hw.max(38.0) * 2.0, q.h) } else { q };
+        let rad = (cx.cfg.radius - cx.cfg.pad).clamp(6.0, 16.0);
         if h > 0.01 && !lifted {
-            let hw = n / 2.0 + 7.0;
-            let q = r(x - hw, iy - hw, hw * 2.0, hw * 2.0 + if lab { LABEL } else { 0.0 });
-            let q = if lab { r(x - hw.max(38.0), q.y, hw.max(38.0) * 2.0, q.h) } else { q };
             let c = if cx.cfg.acc_on { alpha(p.acc, 0.24) } else { p.hover };
-            g.fill(q.grow((h - 1.0) * 4.0), (cx.cfg.radius - cx.cfg.pad).clamp(6.0, 16.0), alpha(c, h * a * t));
+            g.fill(q.grow((h - 1.0) * 4.0), rad, alpha(c, h * a * t));
         }
-        let k1 = (0.55 + 0.45 * it.a.x) * (1.0 + 0.05 * h - 0.1 * it.press.x) * if lifted { 1.1 } else { 1.0 };
+        let on = it.sel.x.clamp(0.0, 1.0);
+        if on > 0.01 && !lifted {
+            let b = q.grow((on - 1.0) * 4.0);
+            g.fill(b, rad, alpha(p.sel, on * a * t));
+            g.stroke(b.grow(-0.5), rad, alpha(p.acc, 0.45 * on * a * t), 1.0);
+        }
+        let k1 = (0.55 + 0.45 * it.a.x) * (1.0 + (0.05 + 0.1 * (1.0 - t)) * h - 0.1 * it.press.x) * if lifted { 1.1 } else { 1.0 };
         self.pic(cx, k, x, iy, n * k1, a, it.rot.x, p);
+        let md = self.mode.x.clamp(0.0, 1.0) * a * t;
+        if md > 0.01 && !lifted {
+            // a circle to tick, dark behind a light line so it's there on any icon
+            let z = (n * 0.34).clamp(14.0, 19.0).round();
+            let b = r(q.right() - z + 2.0, q.y - 2.0, z, z);
+            g.fill(b, z / 2.0, [0.0, 0.0, 0.0, 0.3 * md * (1.0 - on)]);
+            g.stroke(b.grow(-0.75), z / 2.0, [1.0, 1.0, 1.0, 0.85 * md * (1.0 - on)], 1.5);
+            let c = b.grow((on - 1.0) * z * 0.3);
+            g.fill(c, c.w / 2.0, alpha(p.acc, on * md / 0.92));
+            g.glyph("\u{E73E}", c, z * 0.56, alpha(p.on_acc, on * md));
+        }
         if lab {
             let w = self.cell(cx).0.max(76.0) - 6.0;
             let renaming = matches!(&self.edit, Some((What::Item(e), _)) if e == k);
@@ -3153,7 +3479,9 @@ impl Dock {
         let (t, cur) = (self.t(), self.shape(cx));
         let late = ((t - 0.55) / 0.45).clamp(0.0, 1.0).powi(2);
         // from its left, its middle and its right
-        let shift = ([cur.x - plate.x, cur.mid().0 - plate.mid().0, cur.right() - plate.right()], cur.y - plate.y);
+        // what goes on behind the edge of the screen doesn't count
+        let inner = cur.blend(&self.button().blend(&plate, t), self.grip(cx));
+        let shift = ([inner.x - plate.x, inner.mid().0 - plate.mid().0, inner.right() - plate.right()], inner.y - plate.y);
         let side = mix(shift.0[0], shift.0[2], self.name_x.x);
         let round = if t < 1.0 {
             let z = cur.w.min(cur.h);
@@ -3162,7 +3490,8 @@ impl Dock {
         } else {
             round
         };
-        let bump = (c.name_back == BUMP && up * late > 0.02).then(|| {
+        let back = self.back(cx);
+        let bump = (back == BUMP && up * late > 0.02).then(|| {
             // it reaches down into the background, so the two are one piece
             let q = self.title_box(cx);
             let k = c.name_round.min(self.cap(cx));
@@ -3170,13 +3499,13 @@ impl Dock {
             // past the round corner too: at the very side the two share one straight edge
             (r(q.x + side, cur.y - up, q.w, up + (k + round.max(14.0)).min(cur.h)), mix(k.max(round), k, (up / self.cap(cx).max(1.0)).clamp(0.0, 1.0)), up.min(12.0))
         });
-        g.cut.set(self.hidden(&cur));
+        g.cut.set(self.hidden(cx, &cur));
         g.hang.set(self.hang(cx));
         glass(cx, &self.surf, (c.mode, &look), cur, round, 0.0, v, c.shadow, bump);
         g.cut.set(None);
         g.hang.set(None);
         // without a background only the wallpaper is behind the name
-        let bare = c.name_back != FULL && c.name_back != BUMP;
+        let bare = back != FULL && back != BUMP;
         let sun = if bare && self.title.x > 0.01 { self.sun.x.clamp(0.0, 1.0) } else { 0.0 };
 
         let mut edit = self.edit.take();
@@ -3253,7 +3582,7 @@ impl Dock {
                 }
             }
             if keys.is_empty() && self.intro.is_none() && self.swap.is_none() {
-                g.text(if self.query.is_empty() { "Drop something here" } else { "Nothing found" }, body, 13.0, 400, alpha(p.faint, v * late), Al::M);
+                g.text(if self.query.is_empty() { "Drop Something Here" } else { "Nothing Found" }, body, 13.0, 400, alpha(p.faint, v * late), Al::M);
             }
             let m = self.slack(cx);
             if m > 0.0 && self.bar.x > 0.01 {
@@ -3271,7 +3600,7 @@ impl Dock {
 
             g.clip(if t < 1.0 { r(cur.x, cur.y - up, cur.w, cur.h + up) } else { d });
             if t < 1.0 {
-                g.xf(side, shift.1 + if c.name_back == BUMP { up * (1.0 - late) } else { 0.0 }, 1.0, 0.0, 0.0);
+                g.xf(side, shift.1 + if back == BUMP { up * (1.0 - late) } else { 0.0 }, 1.0, 0.0, 0.0);
             }
             let v = v * late;
             if self.title.x > 0.01 {
@@ -3335,6 +3664,15 @@ impl Dock {
             g.xf0();
             g.unclip();
 
+            if self.count.x > 0.01 && late > 0.01 {
+                let (a, b, _) = self.tally(cx);
+                let (k, o) = (self.count.x.clamp(0.0, 1.0) * v * late, self.outside.x.clamp(0.0, 1.0));
+                g.text(&self.said, a, 11.5, 600, alpha(p.sub, k * (1.0 - o)), Al::M);
+                // only the wallpaper is behind it there
+                let sun = self.sun.x.clamp(0.0, 1.0);
+                g.text(&self.said, r(b.x, b.y + 1.0, b.w, b.h), 11.5, 600, [0.0, 0.0, 0.0, 0.45 * k * o * (1.0 - sun)], Al::M);
+                g.text(&self.said, b, 11.5, 600, alpha(tone(sun, p.text), k * o), Al::M);
+            }
             if self.mark.x > 0.01 {
                 // around the name too
                 let a = if t < 0.5 { self.button() } else { bump.map_or(cur, |b| cur.join(&b.0)) };
@@ -3428,7 +3766,17 @@ impl Dock {
                 }
                 _ => org,
             };
-            surf.pen(&g, || self.icon(cx, &k, o, 0.0, 0.95, &p, true, None));
+            surf.pen(&g, || {
+                self.icon(cx, &k, o, 0.0, 0.95, &p, true, None);
+                let (n, it) = (self.sel.len(), &self.its[&k]);
+                if n > 1 && self.sel.contains(&k) {
+                    let (t, h) = (n.to_string(), self.unit(cx) / 2.0);
+                    let w = (g.width(&t, 11.5, 600) + 12.0).max(20.0);
+                    let b = r(o.0 + it.x.x + h - w * 0.6, o.1 + it.y.x - h - 8.0, w, 20.0);
+                    g.fill(b, 10.0, alpha(p.acc, 1.0));
+                    g.text(&t, b, 11.5, 600, p.on_acc, Al::M);
+                }
+            });
         }
         self.edit = edit;
         surf.show();

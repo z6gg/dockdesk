@@ -423,10 +423,10 @@ impl Gfx {
         let ang = k.angle.to_radians();
         let (mut lx, mut ly) = (-ang.cos(), -ang.sin());
         if k.roam && back.is_some() {
-            // a lamp in the middle, a bit above the screen
-            let (x, y) = (bw * 0.5 - bx - (a.x + a.w / 2.0) * s, -bh * 0.12 - by - (a.y + a.h / 2.0) * s);
-            let n = x.hypot(y).max(1.0);
-            (lx, ly) = (x / n, y / n);
+            // from above in the middle of the screen, and it turns with every bit the dock moves
+            let (x, y) = (bx + (a.x + a.w / 2.0) * s - bw * 0.5, by + (a.y + a.h / 2.0) * s - bh * 0.5);
+            let t = (y * 1.2 - x * 2.6) / bh.max(1.0) * k.swing;
+            (lx, ly) = (t.sin(), -t.cos());
         }
         let (t, tr, soft) = bump.unwrap_or((R::default(), 0.0, 12.0));
         let (tail, two) = match self.hang.get() {

@@ -106,6 +106,7 @@ pub enum Flag {
     Desk,
     Mini,
     MiniHover,
+    Grid,
 }
 
 impl Flag {
@@ -121,6 +122,7 @@ impl Flag {
             Flag::Lock => c.locked(),
             Flag::MiniHover => c.hover(),
             Flag::Desk => c.desk,
+            Flag::Grid => c.grid_on,
         }
     }
     // only for this dock, but for the mode
@@ -136,8 +138,21 @@ impl Flag {
             Flag::Lock => c.d.locked = Some(on),
             Flag::MiniHover => c.d.hover = Some(on),
             Flag::Desk => c.desk = on,
+            Flag::Grid => c.grid_on = on,
         }
     }
+}
+
+// what can be done with all the selected icons at once
+#[derive(Clone, Copy, PartialEq)]
+pub enum Act {
+    Open,
+    Group,
+    Tab(usize),
+    Dock(usize),
+    Desk,
+    Copy,
+    Delete,
 }
 
 #[derive(Clone, PartialEq)]
@@ -161,8 +176,16 @@ pub enum Cmd {
     NewDock,
     DelDock(usize),
     ToDock(String, usize),
-    // an icon was let go here, in screen pixels, coming from that dock
-    Land(String, isize, isize, i32, i32),
+    // icons were let go on that dock, in screen pixels, each with the dock it's from
+    Land(Vec<(String, isize)>, isize, i32, i32),
+    // selected icons in other docks go where this one went
+    Follow(String),
+    Items(Act),
+    // a selection starts in a dock, and every one of them ends
+    Band,
+    Unselect,
+    // no icon is in a dock any more
+    Home,
     // icons of the desktop, and files that will be on it in a moment
     Take(Vec<String>, isize, i32, i32),
     // no name: whatever is new there in the next few seconds
@@ -175,8 +198,8 @@ pub enum Cmd {
     Browse(bool, usize),
     // what's new since that version
     Changes(String),
-    // from a dock to that place on the desktop
-    Back(String, isize, i32, i32),
+    // from docks to that place on the desktop
+    Back(Vec<(String, isize)>, i32, i32),
     Pick,
     PickDone,
     // look for a newer version, get it, tell about it: because somebody asked, or by itself
@@ -235,6 +258,8 @@ pub struct Cx {
     pub menu: Option<Vec<Entry>>,
     // a menu is open
     pub busy: bool,
+    // icons are being selected
+    pub picking: bool,
     pub dirty: bool,
     // is there something to undo, and to do again
     pub can: (bool, bool),
@@ -270,7 +295,7 @@ struct Veil {
     done: bool,
 }
 
-// the rectangle that's drawn on the desktop to select docks
+// the rectangle that's drawn to select docks, or icons in them
 struct Band {
     from: POINT,
     // Explorer has icons there, and draws its own
@@ -279,8 +304,19 @@ struct Band {
     surf: Option<gfx::Surf>,
     k: anim::Sp,
     a: gfx::R,
-    // what was selected before, with Ctrl held it stays that way
+    // what was selected before, with Shift held it stays that way
     had: Vec<isize>,
+    // it's for icons: those that were selected before in each dock
+    kept: Option<Vec<HashSet<String>>>,
+}
+
+// the lines a dock keeps to while it's moved
+struct Grid {
+    surf: gfx::Surf,
+    k: anim::Sp,
+    at: RECT,
+    // the two through the middle that it's on, and is that drawn
+    on: Option<[bool; 2]>,
 }
 
 // the settings as they were, and as they are
@@ -296,6 +332,7 @@ struct Past {
 struct App {
     cx: Cx,
     band: Option<Band>,
+    grid: Option<Grid>,
     past: Past,
     main: HWND,
     docks: Vec<Dock>,
@@ -817,18 +854,40 @@ impl App {
             (d.picked, d.on) = (false, true);
         }
     }
-    fn press(&mut self, at: POINT) {
+    fn unselect(&mut self) {
+        self.docks.iter_mut().for_each(|d| d.unselect());
+    }
+    // each selected icon with the dock it's in
+    fn chosen(&mut self) -> Vec<(usize, String)> {
+        let cx = &mut self.cx;
+        let mut l = vec![];
+        for (i, d) in self.docks.iter().enumerate().filter(|d| d.1.any()) {
+            cx.cfg.turn(i);
+            l.extend(d.chosen(cx).into_iter().map(|k| (i, k)));
+        }
+        cx.cfg.turn(self.cur.min(self.docks.len() - 1));
+        l
+    }
+    // the files behind them, also the ones in groups
+    fn files(&self, l: &[(usize, String)]) -> Vec<String> {
+        let one = |(i, k): &(usize, String)| self.cx.cfg.dock(*i).group(k).map_or(vec![k.clone()], |g| g.items.clone());
+        l.iter().flat_map(one).collect()
+    }
+    // on the desktop it's around docks, with Ctrl or from inside a dock around icons
+    fn press(&mut self, at: POINT, inside: bool) {
         if self.hidden || self.docks.iter().any(|d| !d.ready) {
             return;
         }
-        let had = if ui::held(VK_CONTROL.0) { self.picks().into_iter().map(|i| self.docks[i].surf.h.0 as isize).collect() } else { vec![] };
+        let icons = inside || ui::held(VK_CONTROL.0);
+        let had = if !icons && ui::held(VK_SHIFT.0) { self.picks().into_iter().map(|i| self.docks[i].surf.h.0 as isize).collect() } else { vec![] };
         if had.is_empty() {
             self.unpick();
         }
         if let Some(s) = self.band.take().and_then(|b| b.surf) {
             shut(s.h);
         }
-        self.band = Some(Band { from: at, own: quiet() || !desk::shown(), held: true, surf: None, k: anim::Sp::at(1.0), a: gfx::R::default(), had });
+        let kept = icons.then(|| self.docks.iter().map(|d| d.sel.clone()).collect());
+        self.band = Some(Band { from: at, own: inside || quiet() || !desk::shown(), held: true, surf: None, k: anim::Sp::at(1.0), a: gfx::R::default(), had, kept });
         self.live[0] = true;
     }
     // below the windows of apps, and above the docks
@@ -873,6 +932,12 @@ impl App {
                 for i in 0..self.docks.len() {
                     self.cx.cfg.turn(i);
                     let d = &mut self.docks[i];
+                    if let Some(l) = &b.kept {
+                        if let Some(had) = l.get(i) {
+                            d.lasso(&self.cx, q, had);
+                        }
+                        continue;
+                    }
                     let on = b.had.contains(&(d.surf.h.0 as isize)) || d.touches(&self.cx, q);
                     d.on |= on != d.picked;
                     d.picked = on;
@@ -903,6 +968,141 @@ impl App {
         }
         false
     }
+    // the lines of the grid, behind what's being moved; true while they're there
+    fn lines(&mut self, dt: f32) -> bool {
+        let mut on = self.docks.iter().find(|d| d.roams()).map(|d| d.centered());
+        if let Some(t) = self.tasks.as_ref().filter(|t| t.held()) {
+            let mut q = RECT::default();
+            let _ = unsafe { GetWindowRect(t.win.surf.h, &mut q) };
+            let p = mouse();
+            let a = dock::work(p.x as f32, p.y as f32);
+            on = Some([(q.left + q.right - a.left - a.right).abs() < 3, (q.top + q.bottom - a.top - a.bottom).abs() < 3]);
+        }
+        let on = on.filter(|_| self.cx.cfg.grid_on && !self.hidden);
+        if self.grid.is_none() && on.is_none() {
+            return false;
+        }
+        let p = mouse();
+        let a = dock::work(p.x as f32, p.y as f32);
+        if on.is_some() && self.grid.as_ref().is_none_or(|g| g.at != a) {
+            if let Some(g) = self.grid.take() {
+                shut(g.surf.h);
+            }
+            let (w, h) = (a.right - a.left, a.bottom - a.top - 1);
+            let st = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+            let made = window(BAND, WS_POPUP, st, a.left, a.top, w, h, desk::progman()).and_then(|q| {
+                let s = self.cx.g.surf(q, w as u32, h as u32, false)?;
+                s.fade(0.0);
+                unsafe {
+                    let _ = SetLayeredWindowAttributes(q, COLORREF(0), 255, LWA_ALPHA);
+                    let _ = SetWindowPos(q, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+                Ok(s)
+            });
+            match made {
+                Ok(surf) => self.grid = Some(Grid { surf, k: anim::Sp::at(0.0), at: a, on: None }),
+                Err(e) => log(&format!("grid: {e}")),
+            }
+        }
+        let Some(b) = &mut self.grid else { return false };
+        let g = self.cx.g.clone();
+        if on.is_some() && b.on != on && b.surf.begin(&g, 1.0).is_ok() {
+            let mid = on.unwrap_or_default();
+            let (w, h) = ((a.right - a.left) as f32, (a.bottom - a.top) as f32);
+            let z = dock::square(gfx::r(0.0, 0.0, w, h), self.cx.cfg.grid_n);
+            let ink = if self.cx.wall.as_ref().is_some_and(|w| w.lum > 0.5) { [0.0, 0.0, 0.0, 1.0] } else { [1.0; 4] };
+            let hot = gfx::hex(desk::accent(), 1.0);
+            b.surf.pen(&g, || {
+                for (long, wide, up) in [(w, h, true), (h, w, false)] {
+                    let n = (long / 2.0 / z).ceil() as i32;
+                    for i in (-n..=n).filter(|i| *i != 0).chain([0]) {
+                        let at = (long / 2.0 + i as f32 * z).round();
+                        // the ones through the middle are easier to see, and light up when it's right on them
+                        let (c, t) = match (i, mid[!up as usize]) {
+                            (0, true) => (gfx::alpha(hot, 0.95), 2.0),
+                            (0, _) => (gfx::alpha(ink, 0.42), 1.0),
+                            _ => (gfx::alpha(ink, 0.13), 1.0),
+                        };
+                        let o = (t / 2.0f32).floor();
+                        g.fill(if up { gfx::r(at - o, 0.0, t, wide) } else { gfx::r(0.0, at - o, wide, t) }, 0.0, c);
+                    }
+                }
+            });
+            b.surf.show();
+            b.on = on;
+        }
+        b.k.to = on.is_some() as u8 as f32;
+        b.k.step(dt, 16.0);
+        b.surf.fade(b.k.x.clamp(0.0, 1.0));
+        if on.is_some() || b.k.x > 0.01 {
+            return true;
+        }
+        if let Some(b) = self.grid.take() {
+            shut(b.surf.h);
+        }
+        false
+    }
+
+    // the menu for all the selected icons
+    fn bunch(&mut self) -> Vec<Entry> {
+        let l = self.chosen();
+        let c = &self.cx.cfg;
+        let e = |n: &str, i: &'static str, a: Act| Entry::new(n, i, Cmd::Items(a));
+        let (one, groups) = (l.iter().all(|k| k.0 == l[0].0), l.iter().any(|k| cfg::gid(&k.1).is_some()));
+        let d = c.dock(l[0].0);
+        let mut m = vec![e("Open All", "\u{E8E5}", Act::Open)];
+        if one && !groups {
+            m.push(e("Group", "\u{F168}", Act::Group));
+        }
+        if one && d.tabs_on && d.tabs.len() > 1 {
+            let kids = d.tabs.iter().enumerate().map(|(i, t)| e(&t.name, "", Act::Tab(i)).tick(i == d.tab)).collect();
+            m.push(Entry::new("Move To Tab", "\u{E8DE}", Cmd::Nothing).kids(kids));
+        }
+        if c.docks.len() > 1 {
+            let kids = (0..c.docks.len()).filter(|i| !one || *i != l[0].0).map(|i| e(&c.dock(i).title, "", Act::Dock(i))).collect();
+            m.push(Entry::new("Move To Dock", "\u{E8AB}", Cmd::Nothing).kids(kids));
+        }
+        if c.desk {
+            m.push(e("Put On Desktop", "\u{E738}", Act::Desk));
+        }
+        m.push(e("Copy Paths", "\u{E8C8}", Act::Copy));
+        // neither whole groups nor what isn't a file
+        if !groups && !l.iter().any(|k| k.1.starts_with("::")) {
+            m.push(e("Delete", "\u{E74D}", Act::Delete).red());
+        }
+        m.push(Entry::line());
+        m.push(Entry::new("Clear Selection", "\u{E8E6}", Cmd::Unselect));
+        m
+    }
+    fn act(&mut self, a: Act) {
+        let l = self.chosen();
+        if l.is_empty() {
+            return;
+        }
+        let files = self.files(&l);
+        match a {
+            Act::Open => files.into_iter().for_each(|k| desk::open(k, false)),
+            Act::Copy => {
+                let l: Vec<String> = files.into_iter().filter(|k| !k.starts_with("::")).collect();
+                desk::copy(&l.join("\r\n"));
+            }
+            Act::Delete => desk::bin(files, self.cx.cfg.desk),
+            Act::Dock(to) => l.iter().for_each(|(i, k)| self.to_dock(k, *i, to, None)),
+            Act::Desk => l.iter().for_each(|(i, k)| self.put(k, *i, false, None)),
+            Act::Group | Act::Tab(_) => {
+                let i = l[0].0;
+                self.cx.cfg.turn(i);
+                let (cx, d) = (&mut self.cx, &mut self.docks[i]);
+                let l: Vec<String> = l.into_iter().map(|k| k.1).collect();
+                match a {
+                    Act::Tab(t) => l.iter().for_each(|k| d.to_tab(cx, k, t)),
+                    _ => d.bunch(cx, &l),
+                }
+            }
+        }
+        self.unselect();
+    }
+
     // the menu for all the selected docks
     fn many(&mut self) -> Vec<Entry> {
         let l = self.picks();
@@ -916,13 +1116,13 @@ impl App {
         let mut m = vec![e("View", "\u{E7B3}", Cmd::Nothing).kids(show)];
         m.push(if lock { e("Unlock", "\u{E785}", Cmd::Many(Flag::Lock)) } else { e("Lock", "\u{E72E}", Cmd::Many(Flag::Lock)) });
         if mini {
-            m.push(e("Turn Into Normal Docks", "\u{E740}", Cmd::Many(Flag::Mini)));
+            m.push(e("Normal Docks", "\u{E740}", Cmd::Many(Flag::Mini)));
             let mut k: Vec<Entry> = dock::MINIS.iter().enumerate().map(|(i, n)| e(n, "", Cmd::ManyMini(i)).one(same(i))).collect();
             k.push(Entry::line());
-            k.push(e("Open When Pointing At Them", "", Cmd::Many(Flag::MiniHover)).flip(hover));
+            k.push(e("Open On Hover", "", Cmd::Many(Flag::MiniHover)).flip(hover));
             m.push(e("Minidock Style", "\u{E80A}", Cmd::Nothing).kids(k));
         } else {
-            m.push(e("Turn Into Minidocks", "\u{E73F}", Cmd::Many(Flag::Mini)));
+            m.push(e("Minidocks", "\u{E73F}", Cmd::Many(Flag::Mini)));
         }
         m.push(Entry::line());
         let n = m.len();
@@ -1015,13 +1215,23 @@ impl App {
         if on.is_empty() && off.is_empty() {
             return;
         }
+        let back = off.iter().filter_map(|k| cx.cfg.spots.remove_entry(&k.to_lowercase())).collect();
         cx.cfg.tucked = want;
         cx.cfg.save();
         if !quiet() {
+            let tx = self.tx.clone();
             desk::go(move || {
+                let _one = desk::ORDER.lock();
+                // where they were, for when they come back
+                if !on.is_empty() {
+                    let on: Vec<String> = on.iter().map(|k| k.to_lowercase()).collect();
+                    let _ = tx.send(Msg::Spots(desk::before().into_iter().filter(|s| on.contains(&s.0)).collect()));
+                    wake();
+                }
                 desk::tuck(&on, true, true);
                 desk::tuck(&off, false, true);
                 post(WM_LIST, 0, 0);
+                desk::arrange(back, 12);
             });
         }
     }
@@ -1286,6 +1496,17 @@ impl App {
                 if matches!(e.m, WM_LBUTTONDOWN | WM_RBUTTONUP) && self.menu.is_none() {
                     self.unpick();
                 }
+                if e.m == WM_RBUTTONUP && self.docks.iter().any(|d| d.any()) {
+                    let cx = &mut self.cx;
+                    cx.cfg.turn(i);
+                    self.docks[i].mouse(cx, e.l);
+                    if !self.docks[i].chose() {
+                        self.unselect();
+                    } else if self.chosen().len() > 1 {
+                        let m = self.bunch();
+                        return self.popup(m);
+                    }
+                }
                 let cx = &mut self.cx;
                 cx.cfg.turn(i);
                 let d = &mut self.docks[i];
@@ -1445,7 +1666,7 @@ impl App {
                 WM_LBUTTONUP => self.cx.out.push(Cmd::Settings),
                 WM_RBUTTONUP => {
                     let n = Entry::new;
-                    let hide = if self.hidden { n("Show The Dock", "\u{E7B3}", Cmd::Hide) } else { n("Hide The Dock", "\u{ED1A}", Cmd::Hide) };
+                    let hide = if self.hidden { n("Show Docks", "\u{E7B3}", Cmd::Hide) } else { n("Hide Docks", "\u{ED1A}", Cmd::Hide) };
                     let mut l = vec![
                         n("Settings", "\u{E713}", Cmd::Settings),
                         n("Task Manager", "\u{E9D9}", Cmd::Tasks),
@@ -1493,15 +1714,23 @@ impl App {
             WM_WALLP => self.wallpaper(),
             WM_BAND => {
                 PRESSED.set(true);
-                self.press(POINT { x: e.w as i32, y: e.l as i32 });
+                self.press(POINT { x: e.w as i32, y: e.l as i32 }, false);
             }
-            WM_PICKS if e.w == 0 => self.unpick(),
+            // that key was for the menu
+            WM_PICKS if self.menu.is_some() => {}
+            WM_PICKS if e.w == 0 => {
+                self.unpick();
+                self.unselect();
+            }
             WM_PICKS => self.cx.out.push(Cmd::DelMany),
             WM_AWAY => {
                 let p = POINT { x: e.w as i32, y: e.l as i32 };
-                // with Ctrl more are added
-                if kind(p) == 0 && !ui::held(VK_CONTROL.0) {
+                // with Ctrl or Shift more are added
+                if kind(p) == 0 && !ui::held(VK_CONTROL.0) && !ui::held(VK_SHIFT.0) {
                     self.unpick();
+                    if desk::bare(p) && self.menu.is_none() {
+                        self.unselect();
+                    }
                 }
                 if !ours(p) {
                     for i in 0..self.docks.len() {
@@ -1584,6 +1813,10 @@ impl App {
             Msg::Apps(l) => {
                 self.cx.apps = l;
                 self.live[4] = true;
+            }
+            Msg::Spots(l) => {
+                self.cx.cfg.spots.extend(l);
+                self.after(T_SAVE, 600);
             }
             Msg::Fetch(l, h) => {
                 if let Some(i) = self.dock_of(h).filter(|_| !l.is_empty()) {
@@ -1725,18 +1958,30 @@ impl App {
                     self.live[3] = true;
                 }
                 self.tray(NIM_DELETE);
-                let l = self.owned();
+                let (l, back) = (self.owned(), self.cx.cfg.spots.clone());
                 self.cx.cfg.tucked.clear();
                 self.cx.cfg.save();
                 self.quit = true;
-                if !l.is_empty() && !quiet() {
+                if !quiet() {
                     TUCKING.store(true, Relaxed);
                     desk::go(move || {
+                        let _one = desk::ORDER.lock();
+                        // all of them where they were before any went into a dock or was hidden
+                        let mut want = desk::before();
+                        want.retain(|w| !back.contains_key(&w.0));
+                        want.extend(back.into_iter().filter(|b| l.iter().any(|k| k.to_lowercase() == b.0)));
+                        desk::icons_now(true, true);
                         desk::tuck(&l, false, true);
+                        for _ in 0..20 {
+                            if desk::shown() {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        desk::arrange(want, 12);
                         TUCKING.store(false, Relaxed);
                     });
                 }
-                desk::icons(true, true);
                 self.after(T_QUIT, 1300);
             }
             Cmd::Hide => {
@@ -1826,14 +2071,53 @@ impl App {
                 });
                 self.live[5] = true;
             }
-            Cmd::Back(k, h, x, y) => {
-                if let Some(i) = self.dock_of(h) {
-                    self.put(&k, i, false, None);
-                    let c = &self.cx.cfg;
-                    if !(0..c.docks.len()).any(|i| c.dock(i).has(&k)) {
-                        desk::lay(k, x, y);
+            Cmd::Back(l, x, y) => {
+                let l: Vec<(usize, String)> = l.into_iter().filter_map(|(k, h)| Some((self.dock_of(h)?, k))).collect();
+                let mut files = self.files(&l);
+                files.iter().for_each(|k| drop(self.cx.cfg.spots.remove(&k.to_lowercase())));
+                l.iter().for_each(|(i, k)| self.put(k, *i, false, None));
+                let c = &self.cx.cfg;
+                files.retain(|k| !(0..c.docks.len()).any(|i| c.dock(i).has(k)));
+                // several are put down in rows, from where the mouse was
+                let (dx, dy) = unsafe { (GetSystemMetrics(SM_CXICONSPACING), GetSystemMetrics(SM_CYICONSPACING)) };
+                let (n, a) = (files.len() as i32, dock::work(x as f32, y as f32));
+                let (x, y) = if n > 1 { (x.min(a.right - dx * n.min(4)).max(a.left), y.min(a.bottom - dy * ((n + 3) / 4)).max(a.top)) } else { (x, y) };
+                desk::lay(files.into_iter().zip(0..).map(|(k, i)| (k, x + i % 4 * dx, y + i / 4 * dy)).collect());
+                self.unselect();
+            }
+            Cmd::Band => self.press(mouse(), true),
+            Cmd::Unselect => self.unselect(),
+            Cmd::Items(a) => self.act(a),
+            Cmd::Follow(key) => {
+                let mut at = key;
+                for (i, k) in self.chosen().into_iter().filter(|k| k.0 != self.cur).collect::<Vec<_>>() {
+                    let to = self.cur;
+                    let had: HashSet<String> = self.cx.cfg.dock(to).tabs.iter().flat_map(|t| &t.items).cloned().collect();
+                    self.to_dock(&k, i, to, None);
+                    self.cx.cfg.turn(to);
+                    let d = &mut self.cx.cfg.d;
+                    // a group has another number now
+                    let Some(new) = d.tabs.iter().flat_map(|t| &t.items).find(|k| !had.contains(*k)).cloned() else { continue };
+                    let there = d.home(&at).unwrap_or(at);
+                    d.beside(&new, &there, true);
+                    at = new;
+                }
+                self.sync();
+            }
+            Cmd::Home => {
+                let c = &mut cx.cfg;
+                for i in 0..c.docks.len() {
+                    c.turn(i);
+                    if c.desk {
+                        c.d.tabs.iter_mut().for_each(|t| t.items.clear());
+                        c.d.groups.clear();
+                    } else {
+                        c.d.away = None;
                     }
                 }
+                cx.dirty = true;
+                self.docks.iter_mut().for_each(|d| d.fold());
+                self.sync();
             }
             Cmd::Pick => {
                 match &mut self.pick {
@@ -1903,10 +2187,11 @@ impl App {
                     }
                 }
             }
-            Cmd::Land(k, h, from, x, y) => {
-                if let (Some(from), Some(i)) = (self.dock_of(from), self.dock_of(h)) {
-                    self.to_dock(&k, from, i, Some((x, y)));
-                }
+            Cmd::Land(l, h, x, y) => {
+                let Some(i) = self.dock_of(h) else { return };
+                let l: Vec<(usize, String)> = l.into_iter().filter_map(|(k, h)| Some((self.dock_of(h)?, k))).collect();
+                l.iter().for_each(|(from, k)| self.to_dock(k, *from, i, Some((x, y))));
+                self.unselect();
             }
             Cmd::Unfold(k) => d.unfold(cx, &k),
             Cmd::Ungroup(k) => {
@@ -1986,11 +2271,17 @@ impl App {
             Cmd::Open(k, admin) => desk::open(k, admin),
             Cmd::Reveal(k) => desk::reveal(k),
             Cmd::Copy(k) => desk::copy(&k),
-            Cmd::Delete(k) => desk::bin(k, cx.cfg.desk),
+            Cmd::Delete(k) => desk::bin(vec![k], cx.cfg.desk),
             Cmd::Props(k) => desk::props(k),
             Cmd::DragOut(k) => {
-                let (h, desk) = (d.surf.h, cx.cfg.desk);
-                LATER.with(|l| l.borrow_mut().push(Box::new(move || drag::out(h, &k, desk))));
+                let (h, desk, all) = (d.surf.h, cx.cfg.desk, d.has(&k));
+                let mut l = if all { self.chosen() } else { vec![] };
+                // the one in hand first
+                l.retain(|o| o.1 != k);
+                l.insert(0, (self.cur, k));
+                let files = self.files(&l);
+                let l = l.into_iter().map(|(i, k)| (k, self.docks[i].surf.h.0 as isize)).collect();
+                LATER.with(|q| q.borrow_mut().push(Box::new(move || drag::out(h, l, files, desk))));
             }
             Cmd::Kill(p) => desk::go(move || procs::kill(p, true)),
         }
@@ -2017,6 +2308,8 @@ impl App {
             }
         }
         cx.busy = self.menu.is_some() || self.band.is_some();
+        let picking = self.docks.iter().any(|d| d.any());
+        was[0] |= std::mem::replace(&mut cx.picking, picking) != picking;
         let (mut typing, mut seeking) = (false, false);
         for (i, d) in self.docks.iter_mut().enumerate() {
             if was[0] || d.on {
@@ -2034,13 +2327,14 @@ impl App {
             self.docks[i].raise = false;
             // the others go below it, in the order they're in
             self.docks.iter().enumerate().rev().filter(|d| d.0 != i).for_each(|d| win::sink(d.1.surf.h));
+            self.grid.iter().for_each(|g| win::sink(g.surf.h));
         }
         TYPING.set(typing);
         keys::state(seeking, typing);
         keys::away(self.docks.iter().any(|d| d.spread()));
-        let banding = self.banding(dt);
+        let banding = self.banding(dt) | self.lines(dt);
         let mut veiled = false;
-        keys::picks(self.docks.iter().any(|d| d.picked));
+        keys::picks(picking || self.docks.iter().any(|d| d.picked));
         if let Some(v) = &mut self.veil {
             v.t += dt.min(0.02);
             veiled = true;
@@ -2277,6 +2571,7 @@ fn start() -> Result<()> {
         out: vec![],
         menu: None,
         busy: false,
+        picking: false,
         dirty: false,
         can: (false, false),
     };
@@ -2291,6 +2586,7 @@ fn start() -> Result<()> {
     let app = App {
         cx,
         band: None,
+        grid: None,
         past: Past::default(),
         main,
         docks,
