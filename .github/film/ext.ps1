@@ -13,7 +13,7 @@ foreach ($m in $false, $true) { foreach ($s in 1, 2) { foreach ($e in @(@('top',
     fresh { $conf.mini_match = $m; $conf.docks[0].mini_mode = $s; $conf.docks[0].mini_size = 56; $conf.docks[0].mini_at = @($e[1], $e[2]); $conf.docks[0].Remove('pos') }
     $n = "$s-$m-$($e[0])"
     [U]::to(1300, 700, 0.1); shot "$n-shut"
-    [U]::to([Math]::Min([Math]::Max($e[1], 24), 1896), [Math]::Min([Math]::Max($e[2], 24), 1056), 0.3); Start-Sleep 1; [U]::click()
+    [U]::to([Math]::Min([Math]::Max($e[1], 24), 1896), [Math]::Min([Math]::Max($e[2], 24), 1006), 0.3); Start-Sleep 1; [U]::click()
     0..3 | ForEach-Object { shot "$n-$_"; Start-Sleep -Milliseconds 90 }
     Start-Sleep 3; shot "$n-open"
     [U]::to(1300, 700, 0.1); [U]::click(); Start-Sleep -Milliseconds 250

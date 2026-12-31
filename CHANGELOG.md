@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6.0
+
+### New
+- **Select icons.** Ctrl + click icons, or hold Ctrl and drag a rectangle, and drag them together to any dock. Right-click one for a menu that goes for all of them. Each icon has a circle to tick meanwhile, and Escape ends it.
+- **Your desktop stays as it was.** Starting and quitting DockDesk no longer moves the icons on the desktop. Reset Desktop Mode, in Settings > Dock, takes every icon out of the docks and puts it back where it was.
+- **Snap To Grid.** Lines show up while you move a dock, and it lines up with them and with the middle of the screen. It's off until you turn it on, in a dock's menu or in Settings > Size And Place, where you also set the number of blocks.
+- **Extensions that stay attached.** An opened extension hangs from the edge of the screen too, with bigger curves. Extend When Open turns it off.
+- **Match Dock Length.** A closed extension or island can be as long as the opened dock. It's off by default.
+- **Launch From Preview.** The small icons on a closed minidock can open their apps directly. It's off by default.
+
+### Better
+- **The light on the edges moves more** as you move a dock. Light Movement, in Settings > Appearance > Glass, sets how much.
+- **Shorter names** in the menus and the settings. In the task manager, End Task Tree ends an app with everything it started.
+- **Shift adds docks to a selection** on the desktop now, since Ctrl is for icons.
+
+### Fixed
+- **Selected minidocks show it.** The rectangle did select them, but the outline around them was missing.
+
 ## 1.5.1
 
 ### Fixed

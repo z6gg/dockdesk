@@ -3484,7 +3484,9 @@ impl Dock {
         let shift = ([inner.x - plate.x, inner.mid().0 - plate.mid().0, inner.right() - plate.right()], inner.y - plate.y);
         let side = mix(shift.0[0], shift.0[2], self.name_x.x);
         let round = if t < 1.0 {
-            let z = cur.w.min(cur.h);
+            // as long as the dock already, it keeps its corners instead of getting rounder on the way
+            let q = if self.same(cx) { self.button() } else { cur };
+            let z = q.w.min(q.h);
             let own = mix(mix(z * 0.24, z / 2.0, self.isle.x.clamp(0.0, 1.0)), self.ext(cx)[2], self.brim.x.clamp(0.0, 1.0));
             mix(own, round, t)
         } else {
