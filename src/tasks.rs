@@ -215,7 +215,7 @@ impl Tasks {
             self.hand = None;
         }
         let (s, w, h) = (self.win.s, at[2] as f32, at[3] as f32);
-        let (mut x, mut y) = (self.x.to, self.y.to);
+        let (mut x, mut y) = cx.cfg.tasks_back.take().map_or((self.x.to, self.y.to), |b| (b.0 as f32, b.1 as f32));
         let mut on = (x + w / 2.0, y + h / 2.0);
         if let Some((ox, oy)) = self.hand {
             let m = crate::mouse();
@@ -231,6 +231,10 @@ impl Tasks {
             let (a, m) = (dock::work(on.0, on.1), cx.cfg.margin * s);
             let a = r(a.left as f32, a.top as f32, (a.right - a.left) as f32, (a.bottom - a.top) as f32);
             (x, y, _) = dock::nearest(a, m, x, y, w, h);
+        }
+        // put somewhere else by hand, that's its place now
+        if self.hand.is_some() && (x.round(), y.round()) != (self.x.to, self.y.to) {
+            cx.cfg.tasks_was = None;
         }
         (self.x.to, self.y.to) = (x.round(), y.round());
         if self.last.is_none() {

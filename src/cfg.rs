@@ -113,6 +113,10 @@ pub struct Dk {
     pub rows: f32,
     // edges it's stuck to: 1 left, 2 top, 4 right, 8 bottom
     pub stick: u8,
+    // where it was before it had to be at an edge, until it's moved there; and a place it still has to go back to
+    pub was: Option<(f32, f32)>,
+    #[serde(skip)]
+    pub back: Option<(f32, f32)>,
     pub tabs: Vec<Tab>,
     pub tab: usize,
     pub groups: Vec<Group>,
@@ -121,6 +125,11 @@ pub struct Dk {
     pub tabs_on: bool,
     pub tabs_hide: bool,
     pub fit: bool,
+    // from its own menu, when it's not as the settings have it for all docks
+    pub labels: Option<bool>,
+    pub line: Option<bool>,
+    pub locked: Option<bool>,
+    pub hover: Option<bool>,
     // it's one small button until it's opened: floating, extending from an edge, or an island; its size, and its middle in pixels
     pub mini: bool,
     pub mini_mode: usize,
@@ -136,6 +145,8 @@ impl Default for Dk {
             cols: 0.0,
             rows: 0.0,
             stick: 0,
+            was: None,
+            back: None,
             tabs: vec![Tab { name: "Main".into(), items: vec![] }],
             tab: 0,
             groups: vec![],
@@ -144,6 +155,10 @@ impl Default for Dk {
             tabs_on: false,
             tabs_hide: false,
             fit: false,
+            labels: None,
+            line: None,
+            locked: None,
+            hover: None,
             mini: false,
             mini_mode: 0,
             mini_size: 0.0,
@@ -217,25 +232,8 @@ pub struct Prof {
 }
 
 // what a profile keeps
-const STYLE: [&str; 17] = [
-    "icon",
-    "gap",
-    "pad",
-    "radius",
-    "shadow",
-    "margin",
-    "labels",
-    "mode",
-    "looks",
-    "acc_on",
-    "acc_win",
-    "acc",
-    "kind",
-    "name_size",
-    "name_side",
-    "name_back",
-    "name_round",
-];
+const STYLE: [&str; 17] =
+    ["icon", "gap", "pad", "radius", "shadow", "margin", "labels", "mode", "looks", "acc_on", "acc_win", "acc", "kind", "name_size", "name_x", "name_back", "name_round"];
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
@@ -266,6 +264,8 @@ pub struct Cfg {
     pub sizing: bool,
     pub size_snap: bool,
     pub edge_snap: bool,
+    // when that was turned on, in seconds
+    pub edge_at: u64,
     pub margin: f32,
     pub locked: bool,
     // minidocks open when the mouse comes, and close when it leaves
@@ -303,10 +303,13 @@ pub struct Cfg {
     // the task manager is left open on the desktop: there or not, and where
     pub tasks_on: bool,
     pub tasks_at: Option<[i32; 4]>,
+    pub tasks_was: Option<(i32, i32)>,
+    #[serde(skip)]
+    pub tasks_back: Option<(i32, i32)>,
 
-    // the name of a dock: 0 left, 1 middle, 2 right; and 0 on the background, 1 on nothing, 2 on a piece of its own
+    // the name of a dock: from 0 at the left edge to 1 at the right one; and 0 on the background, 1 on nothing, 2 on a piece of its own
     pub name_size: f32,
-    pub name_side: usize,
+    pub name_x: f32,
     pub name_back: usize,
     pub name_round: f32,
 }
@@ -333,6 +336,7 @@ impl Default for Cfg {
             sizing: true,
             size_snap: true,
             edge_snap: false,
+            edge_at: 0,
             margin: 14.0,
             locked: false,
             mini_hover: false,
@@ -359,8 +363,10 @@ impl Default for Cfg {
             own_tasks: true,
             tasks_on: false,
             tasks_at: None,
+            tasks_was: None,
+            tasks_back: None,
             name_size: 14.0,
-            name_side: 1,
+            name_x: 0.5,
             name_back: 0,
             name_round: 10.0,
         }
@@ -390,15 +396,30 @@ fn older(v: &Value) -> Option<(Dk, bool)> {
     Some((d, true))
 }
 
+// the name had three places before it had a slider
+fn placed(v: &mut Value) {
+    let Some(s) = v.get("name_side").and_then(Value::as_u64).filter(|_| v.get("name_x").is_none()) else { return };
+    // beside a background it kept clear of the corners
+    let e = if v.get("name_back").and_then(Value::as_u64) == Some(0) { 0.0 } else { 0.08 };
+    v["name_x"] = [e, 0.5, 1.0 - e][s.min(2) as usize].into();
+}
+
+// how long docks still go back to where they were before they had to be at the edges, in seconds
+const LONG: u64 = 30 * 60;
+
 impl Cfg {
     pub fn load() -> Self {
         let p = dir().join("config.json");
-        let v: Option<Value> = std::fs::read(&p).ok().and_then(|b| {
+        let mut v: Option<Value> = std::fs::read(&p).ok().and_then(|b| {
             serde_json::from_slice(&b)
                 // keep a broken file around instead of writing over it
                 .map_err(|_| std::fs::copy(&p, dir().join("config.broken.json")))
                 .ok()
         });
+        if let Some(v) = &mut v {
+            placed(v);
+            v.get_mut("profs").and_then(Value::as_array_mut).into_iter().flatten().filter_map(|p| p.get_mut("set")).for_each(placed);
+        }
         let mut c: Self = v.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
         if let Some((d, _)) = v.as_ref().and_then(older) {
             c.docks = vec![d];
@@ -421,14 +442,58 @@ impl Cfg {
         c.mode = c.mode.min(2);
         c.at = 0;
         c.d = std::mem::take(&mut c.docks[0]);
-        c.same();
         c
     }
-    // what's a setting is the same for every dock
-    pub fn same(&mut self) {
-        let d = &self.d;
+    pub fn all(&mut self) -> impl Iterator<Item = &mut Dk> {
+        self.docks.iter_mut().chain([&mut self.d])
+    }
+    // what was switched in the settings goes for every dock, the rest stays as each one has it
+    pub fn share(&mut self, was: &Dk) {
+        let d = self.d.clone();
         for o in &mut self.docks {
-            (o.title_on, o.tabs_on, o.tabs_hide, o.fit) = (d.title_on, d.tabs_on, d.tabs_hide, d.fit);
+            for (o, new, old) in [
+                (&mut o.title_on, d.title_on, was.title_on),
+                (&mut o.tabs_on, d.tabs_on, was.tabs_on),
+                (&mut o.tabs_hide, d.tabs_hide, was.tabs_hide),
+                (&mut o.fit, d.fit, was.fit),
+            ] {
+                if new != old {
+                    *o = new;
+                }
+            }
+        }
+    }
+    pub fn labels(&self) -> bool {
+        self.d.labels.unwrap_or(self.labels)
+    }
+    pub fn line(&self) -> bool {
+        self.d.line.unwrap_or(self.look().line)
+    }
+    pub fn locked(&self) -> bool {
+        self.d.locked.unwrap_or(self.locked)
+    }
+    pub fn hover(&self) -> bool {
+        self.d.hover.unwrap_or(self.mini_hover)
+    }
+    // docks were just told to be at the edges only, or that they're free again
+    pub fn edges(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let (on, soon) = (self.edge_snap, now.saturating_sub(self.edge_at) < LONG);
+        for d in self.all() {
+            if on {
+                (d.was, d.back) = (d.pos, None);
+            } else {
+                (d.stick, d.back) = (0, d.was.take().filter(|_| soon));
+            }
+        }
+        if on {
+            (self.edge_at, self.tasks_back) = (now, None);
+            self.tasks_was = self.tasks_at.map(|a| (a[0], a[1]));
+        } else if let Some((x, y)) = self.tasks_was.take().filter(|_| soon) {
+            self.tasks_back = Some((x, y));
+            if let Some(a) = &mut self.tasks_at {
+                (a[0], a[1]) = (x, y);
+            }
         }
     }
     // makes another dock the one that's read and changed
@@ -478,6 +543,7 @@ impl Cfg {
         if let Ok(mut n) = serde_json::from_value::<Self>(v) {
             (n.d, n.docks, n.at) = (std::mem::take(&mut self.d), std::mem::take(&mut self.docks), self.at);
             n.mode = n.mode.min(2);
+            n.all().for_each(|d| (d.labels, d.line) = (None, None));
             *self = n;
         }
     }

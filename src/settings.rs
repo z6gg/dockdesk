@@ -239,6 +239,14 @@ fn px(v: f32) -> String {
 fn pct(v: f32) -> String {
     format!("{:.0}%", v * 100.0)
 }
+fn spot(v: f32) -> String {
+    match (v * 100.0).round() as i32 {
+        0 => "Left".into(),
+        50 => "Center".into(),
+        100 => "Right".into(),
+        n => format!("{n}%"),
+    }
+}
 
 // looks to start from
 fn ready() -> Vec<(&'static str, Cfg)> {
@@ -405,7 +413,7 @@ impl Settings {
                     0 => {
                         let many = c.docks.len() > 1;
                         if k.on("General") {
-                            if let Some(b) = k.row("Docks", "Most settings are the same for all of them") {
+                            if let Some(b) = k.row("Docks", "What you switch here goes for all of them, a dock's own menu is for just that one") {
                                 let (hit, x) = k.push("docks", b, b.right(), "New Dock");
                                 if hit {
                                     out.push(Cmd::NewDock);
@@ -429,7 +437,11 @@ impl Settings {
                                 k.choose("Minidock Style", &MINIS, &mut c.d.mini_mode);
                                 let def = c.icon.clamp(MINI_MIN, MINI_MAX);
                                 k.slide("Minidock Size", &mut c.d.mini_size, MINI_MIN, MINI_MAX, def, 2.0, px);
-                                k.toggle("Open Minidocks When Pointing At Them", "And close them when the mouse leaves", &mut c.mini_hover);
+                                let mut on = c.hover();
+                                if k.toggle("Open Minidocks When Pointing At Them", "And close them when the mouse leaves", &mut on) {
+                                    c.mini_hover = on;
+                                    c.all().for_each(|d| d.hover = None);
+                                }
                             }
                         }
                         if k.on("Name") {
@@ -439,7 +451,7 @@ impl Settings {
                                 k.ch |= k.u.field(&g, p, id("name"), r(b.right() - w, b.y + 6.0, w, 32.0), &mut c.d.title, "Desktop");
                             }
                             k.slide("Name Size", &mut c.name_size, 10.0, 30.0, 14.0, 1.0, px);
-                            k.choose("Name Position", &["Left", "Center", "Right"], &mut c.name_side);
+                            k.slide("Name Position", &mut c.name_x, 0.0, 1.0, 0.5, 0.01, spot);
                             k.choose("Name Background", &["Full", "None", "Only The Name"], &mut c.name_back);
                             if c.name_back == 2 {
                                 k.slide("Name Corner Radius", &mut c.name_round, 0.0, 30.0, 10.0, 1.0, px);
@@ -451,8 +463,12 @@ impl Settings {
                             k.toggle_if("Only Show Tabs When Pointing At The Top", "They slide out when the mouse is at the dock's top edge", &mut c.d.tabs_hide, on);
                         }
                         if k.on("Icons") {
-                            k.toggle("Names Under Icons", "", &mut c.labels);
-                            let on = !c.labels;
+                            let mut on = c.labels();
+                            if k.toggle("Names Under Icons", "", &mut on) {
+                                c.labels = on;
+                                c.all().for_each(|d| d.labels = None);
+                            }
+                            let on = !on;
                             k.toggle_if("Show An Icon's Name When Pointing At It", if on { "" } else { "The names are already under the icons" }, &mut c.tips, on);
                             k.toggle("Open With A Single Click", "", &mut c.single);
                             k.toggle("Shake The Icons Loose", "Shake a dock hard enough and its icons fall down. A click puts them back", &mut c.shake);
@@ -476,14 +492,15 @@ impl Settings {
                             k.toggle_if("Scroll Sideways With A Single Row", "Docks with more rows scroll up and down", &mut c.side_one, on);
                         }
                         if k.on("Place") {
-                            if k.toggle("Screen Edges Only", "Docks and the task manager can't be anywhere but at the top, left, right or bottom", &mut c.edge_snap)
-                                && !c.edge_snap
-                            {
-                                c.d.stick = 0;
-                                c.docks.iter_mut().for_each(|d| d.stick = 0);
+                            if k.toggle("Screen Edges Only", "Docks and the task manager can't be anywhere but at the top, left, right or bottom", &mut c.edge_snap) {
+                                c.edges();
                             }
                             k.slide("Distance From The Edge", &mut c.margin, 0.0, 60.0, d.margin, 1.0, px);
-                            k.toggle("Lock In Place", "Can't be moved or resized", &mut c.locked);
+                            let mut on = c.locked();
+                            if k.toggle("Lock In Place", "Can't be moved or resized", &mut on) {
+                                c.locked = on;
+                                c.all().for_each(|d| d.locked = None);
+                            }
                         }
                     }
                     2 => {
@@ -521,8 +538,12 @@ impl Settings {
                         if k.on("Edges") {
                             k.slide("Corner Radius", &mut c.radius, 0.0, 60.0, Cfg::default().radius, 1.0, px);
                             k.slide("Shadow", &mut c.shadow, 0.0, 1.0, Cfg::default().shadow, 0.01, pct);
-                            k.toggle("Outline", "A line around the dock and the menus", &mut l.line);
-                            if l.line {
+                            let mut on = c.d.line.unwrap_or(l.line);
+                            if k.toggle("Outline", "A line around the dock and the menus", &mut on) {
+                                l.line = on;
+                                c.docks.iter_mut().chain([&mut c.d]).for_each(|d| d.line = None);
+                            }
+                            if on {
                                 k.slide("Outline Strength", &mut l.border, 0.05, 1.0, d.border, 0.01, pct);
                                 k.slide("Outline Width", &mut l.line_w, 0.5, 8.0, d.line_w, 0.5, |v| format!("{v:.1} px"));
                                 k.toggle("Outline In Its Own Color", "", &mut l.line_own);
@@ -753,7 +774,7 @@ impl Settings {
         (self.tab, self.swap) = (tab, swap);
         crate::keys::record((self.win.ui.focus == id("key")).then_some(me));
         if ch {
-            c.same();
+            c.share(&look.d);
             cx.cfg = c;
             cx.out.push(Cmd::Changed);
         }

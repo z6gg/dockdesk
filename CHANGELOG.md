@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+
+### New
+- **Put the name anywhere.** Settings > Dock > Name has a slider for its position now, and the name and its background follow it live. All the way at a side, its background and the dock share one straight edge.
+
+### Better
+- **Each dock has its own menu.** Name, tabs, icon names, outline and lock in a dock's right-click menu only change that dock. In the settings they change all of them.
+- **Screen Edges Only remembers.** Turn it off within half an hour and everything you didn't move meanwhile goes back to where it was.
+
+### Fixed
+- **The name leaves smoothly.** Hiding it left a small bump on the dock for a moment, which then vanished at once.
+
 ## 1.3.1
 
 ### Better

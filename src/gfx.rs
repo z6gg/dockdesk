@@ -415,9 +415,21 @@ impl Gfx {
     pub fn glass(&self, f: &Surf, a: R, rad: f32, mode: usize, k: &Look, min: f32, back: Option<(&Back, f32, f32)>, fade: f32, shadow: f32) {
         self.glass2(f, a, rad, mode, k, min, back, fade, shadow, None);
     }
-    // bump: a second piece it has grown, and that one's radius
+    // bump: a second piece it has grown, that one's radius, and how softly they meet
     #[allow(clippy::too_many_arguments)]
-    pub fn glass2(&self, f: &Surf, a: R, rad: f32, mode: usize, k: &Look, min: f32, back: Option<(&Back, f32, f32)>, fade: f32, shadow: f32, bump: Option<(R, f32)>) {
+    pub fn glass2(
+        &self,
+        f: &Surf,
+        a: R,
+        rad: f32,
+        mode: usize,
+        k: &Look,
+        min: f32,
+        back: Option<(&Back, f32, f32)>,
+        fade: f32,
+        shadow: f32,
+        bump: Option<(R, f32, f32)>,
+    ) {
         let s = self.s.get();
         if let Some((b, ..)) = back {
             self.soften(b, k.blur * s);
@@ -434,7 +446,7 @@ impl Gfx {
             let n = x.hypot(y).max(1.0);
             (lx, ly) = (x / n, y / n);
         }
-        let (t, tr) = bump.unwrap_or_default();
+        let (t, tr, soft) = bump.unwrap_or((R::default(), 0.0, 12.0));
         let p: [f32; 44] = [
             a.x * s,
             a.y * s,
@@ -478,7 +490,7 @@ impl Gfx {
             t.h * s,
             tr * s,
             bump.is_some() as u8 as f32,
-            12.0 * s,
+            soft * s,
             0.0,
         ];
         let e = if bump.is_some() { a.join(&t) } else { a };

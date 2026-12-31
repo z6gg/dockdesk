@@ -181,6 +181,7 @@ pub struct Dock {
     // how far the name is out of the background, and how wide it is there
     out: Sp,
     name_w: Sp,
+    name_x: Sp,
     tabs: Sp,
     scroll: Sp,
     // it scrolls sideways
@@ -329,6 +330,7 @@ impl Dock {
             title: z,
             out: Sp::at((cx.cfg.name_back != FULL) as u8 as f32),
             name_w: z,
+            name_x: Sp::at(cx.cfg.name_x),
             tabs: z,
             scroll: z,
             side: false,
@@ -418,7 +420,7 @@ impl Dock {
     fn cell(&self, cx: &Cx) -> (f32, f32) {
         let c = &cx.cfg;
         let k = c.icon + c.gap;
-        if c.labels {
+        if c.labels() {
             (k.max(82.0), k + LABEL)
         } else {
             (k, k)
@@ -473,7 +475,17 @@ impl Dock {
         }
         let e = self.inset(cx).min(d.w * 0.3);
         let w = self.name_w.x.min(d.w - 2.0 * e).max(1.0);
-        r(d.x + e + (d.w - 2.0 * e - w) * c.name_side as f32 / 2.0, y, w, self.cap(cx))
+        r(d.x + (d.w - w) * self.name_x.x, y, w, self.cap(cx))
+    }
+    // the part of that the letters are in: on the full background they can be anywhere along the top
+    fn title_spot(&self, cx: &Cx) -> R {
+        let q = self.title_box(cx);
+        if cx.cfg.name_back != FULL {
+            return q.grow(-6.0);
+        }
+        let all = q.w + 24.0;
+        let w = (cx.g.width(&self.title_text(cx), cx.cfg.name_size, 600) + 24.0).min(all);
+        r(q.x - 12.0 + (all - w) * self.name_x.x, q.y, w, q.h)
     }
 
     fn tabs_there(&self, cx: &Cx) -> bool {
@@ -590,6 +602,9 @@ impl Dock {
         }
         self.turned(cx);
         self.refit(cx);
+        if let Some((x, y)) = cx.cfg.d.back.take() {
+            (self.x.to, self.y.to) = ((x - self.org.0 as f32) / self.s, (y - self.org.1 as f32) / self.s);
+        }
         let (a, z) = (self.area(), self.whole());
         let (cw, ch) = self.cell(cx);
         // a big icon size can ask for more than the screen has
@@ -889,7 +904,7 @@ impl Dock {
         let shut = self.tucked();
         let inside = if shut { matches!(self.hot, Hit::Mini | Hit::Rim(_)) } else { self.near(cx, self.mx, self.my) };
         let idle = matches!(self.grab, Grab::No) && self.edit.is_none() && !cx.busy;
-        let want = if self.lured { shut } else { cx.cfg.mini_hover && idle && shut == inside };
+        let want = if self.lured { shut } else { cx.cfg.hover() && idle && shut == inside };
         if !want {
             self.wait = 0.0;
             return false;
@@ -1477,7 +1492,6 @@ impl Dock {
     pub fn new_tab(&mut self, cx: &mut Cx) {
         let n = cx.cfg.d.tabs.len();
         if !std::mem::replace(&mut cx.cfg.d.tabs_on, true) {
-            cx.cfg.same();
             cx.out.push(Cmd::Changed);
         }
         cx.cfg.d.tabs.push(Tab { name: format!("Tab {}", n + 1), items: vec![] });
@@ -1520,7 +1534,6 @@ impl Dock {
         let e = match &what {
             What::Title => {
                 if !std::mem::replace(&mut cx.cfg.d.title_on, true) {
-                    cx.cfg.same();
                     cx.out.push(Cmd::Changed);
                 }
                 Edit::new(&cx.cfg.d.title, cx.cfg.name_size, 600, true)
@@ -1727,7 +1740,7 @@ impl Dock {
             if self.vis.to < 0.5 {
                 return Hit::Out;
             }
-            if cx.cfg.sizing && !cx.cfg.locked && far.iter().all(|f| *f > -7.0) {
+            if cx.cfg.sizing && !cx.cfg.locked() && far.iter().all(|f| *f > -7.0) {
                 // at an edge of the screen only the side away from it
                 let can = |i: usize| cx.cfg.d.mini_mode == FLOAT || i == (self.nook.edge + 2) % 4;
                 let on = |d: f32| (0..4).filter(|i| can(*i) && far[*i] < d).map(|i| 1u8 << i).sum::<u8>();
@@ -1754,7 +1767,8 @@ impl Dock {
             }
         }
         let named = cx.cfg.d.title_on && self.vis.to > 0.5 && self.title_box(cx).has(mx, my);
-        if named && cx.cfg.name_back != FULL {
+        // all the way at a side it leaves that side's handle free
+        if named && cx.cfg.name_back != FULL && mx - d.x >= 4.0 && d.right() - mx >= 4.0 {
             return Hit::Title;
         }
         // how far outside its outline, round corners and all
@@ -1764,7 +1778,7 @@ impl Dock {
         if far_out > 9.0 || self.vis.to < 0.5 {
             return Hit::Out;
         }
-        if cx.cfg.sizing && !cx.cfg.locked {
+        if cx.cfg.sizing && !cx.cfg.locked() {
             // most of the handle is outside, the room inside is for moving it
             if far_out > -4.0 {
                 let far = [mx - d.x, my - d.y, d.right() - mx, d.bottom() - my];
@@ -1809,7 +1823,7 @@ impl Dock {
             let (x, y) = (mx - b.x + o.0, my - b.y + o.1);
             for k in self.view(cx) {
                 let i = &self.its[&k];
-                if (i.x.to - x).abs() < hw.max(if cx.cfg.labels { 38.0 } else { 0.0 }) && (i.y.to - y).abs() < hh {
+                if (i.x.to - x).abs() < hw.max(if cx.cfg.labels() { 38.0 } else { 0.0 }) && (i.y.to - y).abs() < hh {
                     return Hit::Item(k);
                 }
             }
@@ -1894,7 +1908,7 @@ impl Dock {
                 self.stretch(cx, e, f, dx, dy);
             }
             Grab::Tile { ox, oy, sx, sy, live } => {
-                *live |= (mx - *sx).hypot(my - *sy) > 6.0 && !cx.cfg.locked;
+                *live |= (mx - *sx).hypot(my - *sy) > 6.0 && !cx.cfg.locked();
                 if *live {
                     let (x, y) = (mx - *ox, my - *oy);
                     cx.cfg.d.mini_at = Some(self.to_px(x, y));
@@ -2227,7 +2241,7 @@ impl Dock {
                 self.fold();
             }
         }
-        let free = !cx.cfg.locked;
+        let free = !cx.cfg.locked();
         let hand = Grab::Move { ox: mx - self.x.to, oy: my - self.y.to };
         self.grab = match self.hot.clone() {
             Hit::Out => return,
@@ -2279,6 +2293,7 @@ impl Dock {
             e.lift();
         }
         let g = std::mem::replace(&mut self.grab, Grab::No);
+        let (hand, from) = (matches!(g, Grab::Move { .. } | Grab::Tile { live: true, .. }), (cx.cfg.d.pos, cx.cfg.d.mini_at));
         if let Some(k) = self.chosen.take() {
             if self.hot == Hit::Item(k.clone()) {
                 self.take(cx, &k);
@@ -2354,6 +2369,10 @@ impl Dock {
             }
             Grab::Grow { .. } => self.settle(cx),
             _ => {}
+        }
+        // put somewhere else by hand, that's its place now
+        if hand && from != (cx.cfg.d.pos, cx.cfg.d.mini_at) {
+            cx.cfg.d.was = None;
         }
         unsafe {
             let _ = ReleaseCapture();
@@ -2488,13 +2507,13 @@ impl Dock {
                     m.push(e("Remove Dock", "\u{E74D}", Cmd::DelDock(cx.cfg.at)));
                 }
                 m.push(e("Refresh", "\u{E72C}", Cmd::Refresh));
-                let (n, i) = if c.locked { ("Unlock", "\u{E785}") } else { ("Lock", "\u{E72E}") };
+                let (n, i) = if c.locked() { ("Unlock", "\u{E785}") } else { ("Lock", "\u{E72E}") };
                 m.push(e(n, i, Cmd::Flag(crate::Flag::Lock)));
                 if c.d.mini {
                     m.push(e("Turn Into Normal Dock", "\u{E740}", Cmd::Flag(crate::Flag::Mini)));
                     let mut l: Vec<Entry> = MINIS.iter().enumerate().map(|(i, n)| e(n, "", Cmd::Mini(i)).one(c.d.mini_mode == i)).collect();
                     l.push(Entry::line());
-                    l.push(e("Open When Pointing At It", "", Cmd::Flag(crate::Flag::MiniHover)).flip(c.mini_hover));
+                    l.push(e("Open When Pointing At It", "", Cmd::Flag(crate::Flag::MiniHover)).flip(c.hover()));
                     m.push(e("Minidock Style", "\u{E80A}", Cmd::Nothing).kids(l));
                 } else {
                     m.push(e("Turn Into Minidock", "\u{E73F}", Cmd::Flag(crate::Flag::Mini)));
@@ -2513,8 +2532,8 @@ impl Dock {
                     ("Desktop Mode", Desk, c.desk),
                     ("Name", Title, c.d.title_on),
                     ("Tabs", Tabs, c.d.tabs_on),
-                    ("Icon Names", Labels, c.labels),
-                    ("Outline", Outline, c.look().line),
+                    ("Icon Names", Labels, c.labels()),
+                    ("Outline", Outline, c.line()),
                     ("Fit All Items", Fit, c.d.fit),
                 ];
                 let show = show.into_iter().filter(|q| !(snap && q.1 == Fit)).map(|(n, f, on)| e(n, "", Cmd::Flag(f)).flip(on)).collect();
@@ -2610,7 +2629,8 @@ impl Dock {
         if self.name_w.x == 0.0 {
             self.name_w.set(self.name_w.to);
         }
-        mv |= self.out.step(dt, 20.0) | self.name_w.step(dt, 40.0);
+        self.name_x.to = cx.cfg.name_x.clamp(0.0, 1.0);
+        mv |= self.out.step(dt, 20.0) | self.name_w.step(dt, 40.0) | self.name_x.step(dt, 40.0);
         mv |= self.title.step(dt, 20.0) | self.tabs.step(dt, 22.0) | self.scroll.step(dt, 20.0) | self.vis.step(dt, slow);
         self.bar.to = 0.0;
         if self.finding {
@@ -2757,10 +2777,10 @@ impl Dock {
         let over = match (&self.edit, &hot) {
             (Some((What::Item(k), e)), _) => Some((k.clone(), e.text(), true)),
             (None, Hit::Item(k)) if self.open.as_ref().is_some_and(|o| o.key == *k) => None,
-            (None, Hit::Item(k) | Hit::Kid(k)) if cx.cfg.tips && !cx.cfg.labels && matches!(self.grab, Grab::No) && self.fall.is_none() && self.scroll.rest() => {
+            (None, Hit::Item(k) | Hit::Kid(k)) if cx.cfg.tips && !cx.cfg.labels() && matches!(self.grab, Grab::No) && self.fall.is_none() && self.scroll.rest() => {
                 self.its.get(k).map(|i| (k.clone(), i.name.clone(), false))
             }
-            (Some((What::Find, _)), _) if cx.cfg.tips && !cx.cfg.labels && self.scroll.rest() => {
+            (Some((What::Find, _)), _) if cx.cfg.tips && !cx.cfg.labels() && self.scroll.rest() => {
                 picked.and_then(|k| Some((k.clone(), self.its.get(&k)?.name.clone(), false)))
             }
             _ => None,
@@ -2905,7 +2925,7 @@ impl Dock {
     #[allow(clippy::too_many_arguments)]
     fn icon(&self, cx: &mut Cx, k: &str, o: (f32, f32), dx: f32, op: f32, p: &Pal, lifted: bool, from: Option<(f32, f32, f32)>) {
         let Some(it) = self.its.get(k) else { return };
-        let (n, lab) = (self.unit(cx), cx.cfg.labels);
+        let (n, lab) = (self.unit(cx), cx.cfg.labels());
         let a = it.a.x.clamp(0.0, 1.0) * op;
         if a < 0.01 {
             return;
@@ -2961,12 +2981,12 @@ impl Dock {
         let lum = self.behind(cx, self.aimed());
         let (p, mut inking) = self.ink.pal(&c, lum, 0.0, dt);
         self.tones.start(&self.ink, dt);
-        let look = c.dressed();
+        let look = Look { line: c.line(), ..c.dressed() };
         // what comes up over the dock can be plainer than the dock
         let easy = c.calm();
-        let calm = easy.dressed();
+        let calm = if c.plain { easy.dressed() } else { look.clone() };
         // a new wallpaper fades in over the one before it
-        let glass = |cx: &Cx, surf: &Surf, (mode, look): (usize, &Look), a: R, rad: f32, min: f32, fade: f32, shadow: f32, bump: Option<(R, f32)>| {
+        let glass = |cx: &Cx, surf: &Surf, (mode, look): (usize, &Look), a: R, rad: f32, min: f32, fade: f32, shadow: f32, bump: Option<(R, f32, f32)>| {
             let new = cx.wall.as_ref().map(|w| (w, 0.0, 0.0));
             match cx.wall_was.as_ref().filter(|_| cx.wall_t < 1.0) {
                 Some(w) => {
@@ -2991,7 +3011,7 @@ impl Dock {
         let late = ((t - 0.55) / 0.45).clamp(0.0, 1.0).powi(2);
         // from its left, its middle and its right
         let shift = ([cur.x - plate.x, cur.mid().0 - plate.mid().0, cur.right() - plate.right()], cur.y - plate.y);
-        let side = shift.0[c.name_side.min(2)];
+        let side = mix(shift.0[0], shift.0[2], self.name_x.x);
         let round = if t < 1.0 {
             let z = cur.w.min(cur.h);
             mix(mix(z * 0.24, z / 2.0, self.isle.x.clamp(0.0, 1.0)), round, t)
@@ -2999,16 +3019,17 @@ impl Dock {
             round
         };
         let strip = self.strip();
-        let bump = (c.name_back == BUMP && up * late > 0.5).then(|| {
+        let bump = (c.name_back == BUMP && up * late > 0.02).then(|| {
             // it reaches down into the background, so the two are one piece
             let q = self.title_box(cx);
             let k = c.name_round.min(self.cap(cx));
             let up = up * late;
-            (r(q.x + side, cur.y - up, q.w, up + (k + 14.0).min(cur.h / 2.0)), k.min(up))
+            // past the round corner too: at the very side the two share one straight edge
+            (r(q.x + side, cur.y - up, q.w, up + (k + round.max(14.0)).min(cur.h)), k.min(up), up.min(12.0))
         });
         // at the edge of the screen it's cut off, not round
         g.cut.set(strip.map(|s| self.nook.a.grow(s.1 * 2.0)));
-        glass(cx, &self.surf, (c.mode, &look), cur, round, 0.0, v, c.shadow, strip.map(|s| (s.0, 6.0)).or(bump));
+        glass(cx, &self.surf, (c.mode, &look), cur, round, 0.0, v, c.shadow, strip.map(|s| (s.0, 6.0, 12.0)).or(bump));
         g.cut.set(None);
         // without a background only the wallpaper is behind the name
         let bare = c.name_back != FULL && c.name_back != BUMP;
@@ -3109,20 +3130,18 @@ impl Dock {
             let v = v * late;
             if self.title.x > 0.01 {
                 let k = self.title.x.min(1.0) * v;
-                let q = self.title_box(cx);
-                let al = if c.name_back == FULL { [Al::L, Al::M, Al::R][c.name_side.min(2)] } else { Al::M };
+                let q = self.title_spot(cx);
                 let ink = if bare { tone(sun, p.text) } else { self.toned(cx, id("name in it"), q, p.text) };
                 let p = Pal { text: ink, ..p };
-                let q = if c.name_back == FULL { q } else { q.grow(-6.0) };
                 let q = r(q.x, q.mid().1 - self.cap(cx) / 2.0, q.w, self.cap(cx));
                 match &mut edit {
-                    Some((What::Title, e)) => e.draw(&g, q, if al == Al::R { Al::M } else { al }, &p, dt),
+                    Some((What::Title, e)) => e.draw(&g, q, Al::M, &p, dt),
                     _ => {
                         let q = r(q.x, q.y - (1.0 - self.title.x) * 8.0, q.w, q.h);
                         if bare {
-                            g.text(&c.d.title, r(q.x, q.y + 1.0, q.w, q.h), c.name_size, 600, [0.0, 0.0, 0.0, 0.45 * k * (1.0 - sun)], al);
+                            g.text(&c.d.title, r(q.x, q.y + 1.0, q.w, q.h), c.name_size, 600, [0.0, 0.0, 0.0, 0.45 * k * (1.0 - sun)], Al::M);
                         }
-                        g.text(&c.d.title, q, c.name_size, 600, alpha(p.text, k), al);
+                        g.text(&c.d.title, q, c.name_size, 600, alpha(p.text, k), Al::M);
                     }
                 }
             }
@@ -3184,7 +3203,7 @@ impl Dock {
         if let Some((key, t)) = self.open.as_ref().map(|o| (o.key.clone(), o.t.x.clamp(0.0, 1.0))) {
             let full = self.panel(cx, &key).0;
             let n = self.unit(cx);
-            let (tx, ty) = self.its.get(&key).map_or(full.mid(), |i| (org.0 + i.x.x, org.1 + i.y.x - if c.labels { LABEL / 2.0 } else { 0.0 }));
+            let (tx, ty) = self.its.get(&key).map_or(full.mid(), |i| (org.0 + i.x.x, org.1 + i.y.x - if c.labels() { LABEL / 2.0 } else { 0.0 }));
             let cur = r(mix(tx - n / 2.0, full.x, t), mix(ty - n / 2.0, full.y, t), mix(n, full.w, t), mix(n, full.h, t));
             let shown = (t * 5.0).min(1.0) * v;
             glass(cx, surf, (easy.mode, &calm), cur, mix(n * 0.24, easy.radius.clamp(12.0, 22.0), t), 0.7, shown, c.shadow.max(0.3) * t, None);
@@ -3208,11 +3227,11 @@ impl Dock {
                     if t >= 1.0 {
                         self.icon(cx, k, (full.x, full.y), 0.0, v, &p, false, None);
                     } else {
-                        let up = if c.labels { LABEL / 2.0 } else { 0.0 };
+                        let up = if c.labels() { LABEL / 2.0 } else { 0.0 };
                         let (x, y) = (mix(tx + dx, full.x + it.x.x, t), mix(ty + dy, full.y + it.y.x - up, t));
                         let a = if i < 9 { 1.0 } else { t };
                         self.pic(cx, k, x, y, mix(m, n, t), a * v, 0.0, &p);
-                        if c.labels {
+                        if c.labels() {
                             let w = self.cell(cx).0.max(76.0) - 6.0;
                             g.text(&it.name, r(x - w / 2.0, y + n / 2.0 + 3.0, w, LABEL), 12.0, 400, alpha(p.text, t * t * v), Al::M);
                         }

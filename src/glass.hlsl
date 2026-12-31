@@ -30,7 +30,9 @@ float shape(float2 p, float2 h, float k) {
     if (e.y < .5) return d;
     float2 q = t.zw * .5;
     float d2 = sd(p + r.xy + h - t.xy - q, q, min(e.x, min(q.x, q.y))), m = max(e.z - abs(d - d2), 0) / e.z;
-    return min(d, d2) - m * m * e.z * .25;
+    // where the two share an edge the joint would swell over it
+    float2 at = p + r.xy + h, over = max(min(r.xy, t.xy) - at, at - max(r.xy + r.zw, t.xy + t.zw));
+    return max(min(d, d2) - m * m * e.z * .25, max(over.x, over.y));
 }
 
 float hash(float2 p) {

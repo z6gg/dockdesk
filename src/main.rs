@@ -822,8 +822,8 @@ impl App {
     fn new_dock(&mut self) {
         let cx = &mut self.cx;
         let n = cx.cfg.docks.len();
-        cx.cfg.docks.push(cfg::Dk { title: format!("Dock {}", n + 1), cols: 4.0, rows: 1.0, ..Default::default() });
-        cx.cfg.same();
+        let (title_on, tabs_on, tabs_hide, fit) = (cx.cfg.d.title_on, cx.cfg.d.tabs_on, cx.cfg.d.tabs_hide, cx.cfg.d.fit);
+        cx.cfg.docks.push(cfg::Dk { title: format!("Dock {}", n + 1), cols: 4.0, rows: 1.0, title_on, tabs_on, tabs_hide, fit, ..Default::default() });
         cx.cfg.turn(n);
         match Dock::new(cx) {
             Ok(mut d) => {
@@ -1594,20 +1594,20 @@ impl App {
             Cmd::Rename(w) => d.start(cx, w),
             Cmd::ToTab(k, i) => d.to_tab(cx, &k, i),
             Cmd::Flag(f) => {
-                let v = match f {
-                    Flag::Title => &mut cx.cfg.d.title_on,
-                    Flag::Tabs => &mut cx.cfg.d.tabs_on,
-                    Flag::TabsHide => &mut cx.cfg.d.tabs_hide,
-                    Flag::Outline => &mut cx.cfg.looks[cx.cfg.mode].line,
-                    Flag::Fit => &mut cx.cfg.d.fit,
-                    Flag::Labels => &mut cx.cfg.labels,
-                    Flag::Lock => &mut cx.cfg.locked,
-                    Flag::Desk => &mut cx.cfg.desk,
-                    Flag::Mini => &mut cx.cfg.d.mini,
-                    Flag::MiniHover => &mut cx.cfg.mini_hover,
-                };
-                *v = !*v;
-                cx.cfg.same();
+                // only for this dock, but for the mode
+                let c = &mut cx.cfg;
+                match f {
+                    Flag::Title => c.d.title_on ^= true,
+                    Flag::Tabs => c.d.tabs_on ^= true,
+                    Flag::TabsHide => c.d.tabs_hide ^= true,
+                    Flag::Fit => c.d.fit ^= true,
+                    Flag::Mini => c.d.mini ^= true,
+                    Flag::Outline => c.d.line = Some(!c.line()),
+                    Flag::Labels => c.d.labels = Some(!c.labels()),
+                    Flag::Lock => c.d.locked = Some(!c.locked()),
+                    Flag::MiniHover => c.d.hover = Some(!c.hover()),
+                    Flag::Desk => c.desk ^= true,
+                }
                 self.run(Cmd::Changed);
             }
             Cmd::Mode(m) => {
