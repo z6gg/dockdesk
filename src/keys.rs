@@ -80,8 +80,8 @@ pub fn picks(on: bool) {
 // starts to look out for the desktop
 pub fn start() {
     if !crate::quiet() {
-        FRONT.store(unsafe { faced(GetForegroundWindow()) }, Relaxed);
         nudge();
+        look();
     }
 }
 
@@ -94,25 +94,24 @@ unsafe fn desktop(h: HWND) -> bool {
     let n = GetClassNameW(GetAncestor(h, GA_ROOT), &mut b) as usize;
     matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW")
 }
-unsafe extern "system" fn look(_: HWINEVENTHOOK, e: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
-    let name = |h: HWND| {
-        let mut b = [0u16; 32];
-        let n = GetClassNameW(h, &mut b) as usize;
-        String::from_utf16_lossy(&b[..n])
-    };
-    crate::log(&format!("event {e:x} {} fg {} key {}", name(h), name(GetForegroundWindow()), GetAsyncKeyState(1)));
+unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    look();
 }
-// another window came in front
-unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
-    let on = faced(h);
-    if FRONT.swap(on, Relaxed) == on {
-        return;
-    }
-    nudge();
-    // the click that did it was over before anybody listened
-    let (mut at, key) = (POINT::default(), if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON });
-    if on && GetAsyncKeyState(key.0 as i32) < 0 && GetCursorPos(&mut at).is_ok() && desktop(WindowFromPoint(at)) {
-        post(WM_BAND, at.x as usize, at.y as isize);
+// another window came in front, or none: with its icons hidden the desktop can't take the focus,
+// so a click on it leaves nothing in front, which only the shell's own message tells about
+pub fn look() {
+    unsafe {
+        let h = GetForegroundWindow();
+        let on = h.is_invalid() || faced(h);
+        if crate::quiet() || FRONT.swap(on, Relaxed) == on {
+            return;
+        }
+        nudge();
+        // the click that did it was over before anybody listened
+        let (mut at, key) = (POINT::default(), if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON });
+        if on && GetAsyncKeyState(key.0 as i32) < 0 && GetCursorPos(&mut at).is_ok() && desktop(WindowFromPoint(at)) {
+            post(WM_BAND, at.x as usize, at.y as isize);
+        }
     }
 }
 
@@ -154,8 +153,6 @@ fn nudge() {
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let (mut hook, mut clicks): (Option<HHOOK>, Option<HHOOK>) = (None, None);
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT);
-        SetWinEventHook(0x3, 0x9, None, Some(look), 0, 0, WINEVENT_OUTOFCONTEXT);
-        SetWinEventHook(0x8005, 0x8005, None, Some(look), 0, 0, WINEVENT_OUTOFCONTEXT);
         // Windows silently drops a hook that was slow once, so one that's there for good is renewed now and then
         SetTimer(None, 0, 600_000, None);
         loop {

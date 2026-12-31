@@ -1427,6 +1427,7 @@ impl App {
                 }
                 self.tray(NIM_ADD);
             }
+            m if m == unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) } => keys::look(),
             WM_WAKE => {
                 while let Ok(m) = self.rx.try_recv() {
                     self.got(m);
@@ -2322,6 +2323,7 @@ fn start() -> Result<()> {
         app.hotkey();
         keys::start();
         unsafe {
+            let _ = RegisterShellHookWindow(main);
             // Ctrl + Alt + Z, and with Shift
             let m = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
             let _ = RegisterHotKey(Some(main), 2, m, 0x5a);
