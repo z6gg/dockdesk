@@ -130,6 +130,9 @@ pub struct Dk {
     pub mini: bool,
     pub mini_mode: usize,
     pub mini_size: f32,
+    // the island along the edge and away from it, 0 for as big as its icons need
+    pub isle_w: f32,
+    pub isle_h: f32,
     pub mini_at: Option<(f32, f32)>,
     pub away: Option<Away>,
 }
@@ -158,6 +161,8 @@ impl Default for Dk {
             mini: false,
             mini_mode: 0,
             mini_size: 0.0,
+            isle_w: 0.0,
+            isle_h: 0.0,
             mini_at: None,
             away: None,
         }

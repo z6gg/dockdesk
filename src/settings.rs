@@ -1,7 +1,7 @@
 use crate::anim::mix;
 use crate::cfg::*;
 use crate::desk;
-use crate::dock::{INTROS, MINIS, MINI_MAX, MINI_MIN};
+use crate::dock::{isle, INTROS, ISLE_H, ISLE_W, MINIS, MINI_MAX, MINI_MIN};
 use crate::gfx::*;
 use crate::news::News;
 use crate::ui::*;
@@ -438,6 +438,21 @@ impl Settings {
                                 k.choose("Minidock Style", &MINIS, &mut c.d.mini_mode);
                                 let def = c.icon.clamp(MINI_MIN, MINI_MAX);
                                 k.slide("Minidock Size", &mut c.d.mini_size, MINI_MIN, MINI_MAX, def, 2.0, px);
+                                if c.d.mini_mode == 2 {
+                                    let d = &mut c.d;
+                                    let z = if d.mini_size > 0.0 { d.mini_size } else { def };
+                                    let n = if d.tabs_on { d.tabs[d.tab].items.len() } else { d.tabs.iter().map(|t| t.items.len()).sum() };
+                                    // as big as its icons need until it's set to something else
+                                    let (w0, h0) = (isle(z, n.clamp(1, 4) as f32).round(), z);
+                                    for (t, v, (lo, hi), def) in [("Island Width", &mut d.isle_w, ISLE_W, w0), ("Island Height", &mut d.isle_h, ISLE_H, h0)] {
+                                        let was = if *v > 0.0 { *v } else { def };
+                                        let mut now = was;
+                                        k.slide(t, &mut now, lo, hi, def, 2.0, px);
+                                        if now != was {
+                                            *v = if now == def { 0.0 } else { now };
+                                        }
+                                    }
+                                }
                                 let mut on = c.hover();
                                 if k.toggle("Open Minidocks When Pointing At Them", "And close them when the mouse leaves", &mut on) {
                                     c.mini_hover = on;

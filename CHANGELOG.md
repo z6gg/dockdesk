@@ -4,6 +4,7 @@
 
 ### New
 - **Put the name anywhere.** Settings > Dock > Name has a slider for its position now, and the name and its background follow it live. All the way at a side, its background and the dock share one straight edge.
+- **Islands of any size.** An island has a width and a height of its own, as sliders or by pulling its sides.
 - **Minidocks at your speed.** Opening and closing have a speed each, and when they open by pointing at them, a waiting time each. It's in Settings > Dock.
 
 ### Better

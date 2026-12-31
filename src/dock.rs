@@ -31,6 +31,9 @@ const ISLE: usize = 2;
 pub const MINIS: [&str; 3] = ["Floating", "Extension", "Island"];
 pub const MINI_MIN: f32 = 28.0;
 pub const MINI_MAX: f32 = 128.0;
+// how long and how high an island can be
+pub const ISLE_W: (f32, f32) = (40.0, 800.0);
+pub const ISLE_H: (f32, f32) = (20.0, 200.0);
 // how far it's open runs up to this instead of 1, so it comes to rest without a last little jump
 const WIDE: f32 = 1000.0;
 // the strip an extension comes out of: how thick, and how much longer than the button on each side
@@ -250,6 +253,8 @@ pub struct Dock {
     nook: Nook,
     isle: Sp,
     brim: Sp,
+    // how big an island's icons are when it has room for them
+    unit_isle: f32,
     glow: Sp,
     push: Sp,
     // since it was opened, until it opens or closes by itself, and of its entrance
@@ -260,6 +265,10 @@ pub struct Dock {
     track: bool,
 }
 
+// how long an island is for that many icons of a size
+pub fn isle(z: f32, n: f32) -> f32 {
+    (z * (n * 0.72 + 0.44)).max(z * 1.6)
+}
 fn seen_group(cx: &Cx, seen: &HashSet<String>, key: &str) -> bool {
     cx.cfg.d.group(key).is_some_and(|g| g.items.iter().any(|k| seen.contains(k)))
 }
@@ -389,6 +398,7 @@ impl Dock {
             nook: Nook::default(),
             isle: z,
             brim: z,
+            unit_isle: 0.0,
             glow: z,
             push: z,
             since: 9.0,
@@ -715,19 +725,20 @@ impl Dock {
         let (x, y) = ((px - self.org.0 as f32) / self.s, (py - self.org.1 as f32) / self.s);
         let far = [x - a.x, y - a.y, a.right() - x, a.bottom() - y];
         let edge = (0..4).min_by(|i, j| far[*i].total_cmp(&far[*j])).unwrap();
-        let z = self.tile_size(cx);
+        let (z, side) = (self.tile_size(cx), edge % 2 == 0);
         let snap = if c.edge_snap { c.margin } else { 0.0 };
         // how long it is, how far from the edge, and from the corners
         let (long, m, end) = match d.mini_mode {
             EXT => (z, STRIP / 2.0, BRIM + 4.0),
             ISLE => {
                 let n = self.view(cx).len().clamp(1, 4) as f32;
-                ((z * (n * 0.72 + 0.44)).max(z * 1.6), 8.0, 8.0)
+                let (w, h) = (isle(z, n), if side { a.h } else { a.w } - 16.0);
+                (if d.isle_w > 0.0 { d.isle_w } else { w }.min(h), 8.0, 8.0)
             }
             _ => (z, snap, snap),
         };
+        let z = if d.mini_mode == ISLE && d.isle_h > 0.0 { d.isle_h } else { z };
         let (long, z) = (self.px(long), self.px(z));
-        let side = edge % 2 == 0;
         let (w, h, mx, my) = if side { (z, long, m, end) } else { (long, z, end, m) };
         let (lo, hi) = ((a.x + mx, a.y + my), (a.right() - mx - w, a.bottom() - my - h));
         let (mut x, mut y) = ((x - w / 2.0).min(hi.0).max(lo.0), (y - h / 2.0).min(hi.1).max(lo.1));
@@ -790,12 +801,20 @@ impl Dock {
         let (dx, dy, m) = self.slot(i.min(8), n, z);
         // in a row on an island, along whichever way that's long
         let k = n.clamp(1, 4);
-        let o = (i.min(k - 1) as f32 - (k - 1) as f32 / 2.0) * z * 0.72;
-        let more = (self.nook.q.w.max(self.nook.q.h) - z).max(1.0);
-        let (kx, ky) = (((b.w - z) / more).min(1.0), ((b.h - z) / more).min(1.0));
+        let q = self.nook.q;
+        // as big as they'd be anyway, unless the island is too small for that
+        let u = self.unit_isle.min(q.w.min(q.h) / 0.72).min(q.w.max(q.h) / (k as f32 * 0.72 + 0.2)) * z / q.w.min(q.h).max(1.0);
+        let o = (i.min(k - 1) as f32 - (k - 1) as f32 / 2.0) * u * 0.72;
+        let more = (q.w - q.h).abs();
+        let (kx, ky) = if more < 12.0 {
+            let side = self.nook.edge % 2 == 0;
+            (!side as u8 as f32, side as u8 as f32)
+        } else {
+            (((b.w - z) / more).min(1.0), ((b.h - z) / more).min(1.0))
+        };
         let p = self.isle.x.clamp(0.0, 1.0);
         let on = |v: bool| v as u8 as f32;
-        (x + mix(dx, o * kx, p), y + mix(dy, o * ky, p), mix(m, z * 0.56, p), mix(on(i < 9), on(i < 4), p))
+        (x + mix(dx, o * kx, p), y + mix(dy, o * ky, p), mix(m, u * 0.56, p), mix(on(i < 9), on(i < 4), p))
     }
 
     // where the dock opens at an edge
@@ -864,6 +883,7 @@ impl Dock {
     }
     fn fix_tile(&mut self, cx: &Cx) {
         self.nook = self.find_nook(cx);
+        self.unit_isle = self.tile_size(cx);
         let q = self.nook.q;
         self.tile = [q.x, q.y, q.w, q.h].map(Sp::at);
         self.isle.set((cx.cfg.d.mini_mode == ISLE) as u8 as f32);
@@ -933,6 +953,7 @@ impl Dock {
             return mv;
         }
         self.nook = self.find_nook(cx);
+        self.unit_isle = self.tile_size(cx);
         let q = self.nook.q;
         self.soon = (self.soon - dt).max(0.0);
         let k = match self.grab {
@@ -1749,8 +1770,9 @@ impl Dock {
                 return Hit::Out;
             }
             if cx.cfg.sizing && !cx.cfg.locked() && far.iter().all(|f| *f > -7.0) {
-                // at an edge of the screen only the side away from it
-                let can = |i: usize| cx.cfg.d.mini_mode == FLOAT || i == (self.nook.edge + 2) % 4;
+                // at an edge of the screen only the side away from it, and the ends of an island
+                let mode = cx.cfg.d.mini_mode;
+                let can = |i: usize| mode == FLOAT || i == (self.nook.edge + 2) % 4 || mode == ISLE && i != self.nook.edge;
                 let on = |d: f32| (0..4).filter(|i| can(*i) && far[*i] < d).map(|i| 1u8 << i).sum::<u8>();
                 if on(3.0) != 0 {
                     // corners reach further
@@ -1925,6 +1947,20 @@ impl Dock {
             Grab::Grow { edge, size, at, sx, sy } => {
                 let (e, z0, at, dx, dy) = (*edge, *size, *at, mx - *sx, my - *sy);
                 let by = [(1, -dx), (2, -dy), (4, dx), (8, dy)].into_iter().filter(|q| e & q.0 != 0).map(|q| q.1);
+                if cx.cfg.d.mini_mode == ISLE {
+                    // both ends move, it stays where it is
+                    let one = |lo: u8, hi: u8, d: f32| if e & lo != 0 { -d } else { d * (e & hi != 0) as u8 as f32 };
+                    let (x, y) = (one(1, 4, dx), one(2, 8, dy));
+                    let side = self.nook.edge % 2 == 0;
+                    let (l, c, ends, top) = if side { (y, x, 10, 5) } else { (x, y, 5, 10) };
+                    if e & ends != 0 {
+                        cx.cfg.d.isle_w = (at.0 + 2.0 * l).round().clamp(ISLE_W.0, ISLE_W.1);
+                    }
+                    if e & top != 0 {
+                        cx.cfg.d.isle_h = (at.1 + c).round().clamp(ISLE_H.0, ISLE_H.1);
+                    }
+                    return;
+                }
                 let z = (z0 + by.max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0)).round().clamp(MINI_MIN, MINI_MAX);
                 cx.cfg.d.mini_size = z;
                 if cx.cfg.d.mini_mode == FLOAT {
@@ -2206,6 +2242,10 @@ impl Dock {
         if self.tucked() {
             let (x, y) = self.nook.q.mid();
             self.grab = match self.hot {
+                Hit::Rim(edge) if cx.cfg.d.mini_mode == ISLE => {
+                    let q = self.nook.q;
+                    Grab::Grow { edge, size: 0.0, at: if self.nook.edge % 2 == 0 { (q.h, q.w) } else { (q.w, q.h) }, sx: mx, sy: my }
+                }
                 Hit::Rim(edge) => Grab::Grow { edge, size: self.tile_size(cx), at: self.to_px(x, y), sx: mx, sy: my },
                 Hit::Mini => Grab::Tile { ox: mx - x, oy: my - y, sx: mx, sy: my, live: false },
                 _ => return,
