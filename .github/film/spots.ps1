@@ -16,5 +16,5 @@ Start-Process app/DockDesk.exe; [U]::rest(7)
 # out of its settings
 Start-Process app/DockDesk.exe; [U]::rest(2); [U]::place('DockDesk', 570, 216, 780, 700); [U]::rest(1); shot settings
 $w = [U]::windows(); $w | Set-Content film/windows.txt
-[U]::to(1262, 477, 0.3); [U]::click(); [U]::rest(5); shot reset; state reset
+[U]::to(1294, 573, 0.3); [U]::click(); [U]::rest(5); shot reset; state reset
 quit; shot b3
