@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::System::WinRT::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionStretch, Compositor, SpriteVisual};
+use windows::UI::Composition::{CompositionRoundedRectangleGeometry, CompositionStretch, Compositor, SpriteVisual};
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub type C = [f32; 4];
@@ -153,6 +153,8 @@ pub struct Surf {
     bmp: Option<ID2D1Bitmap1>,
     vis: SpriteVisual,
     live: Option<SpriteVisual>,
+    // the only part of the live view that's seen
+    hole: Option<CompositionRoundedRectangleGeometry>,
     _t: DesktopWindowTarget,
 }
 
@@ -333,7 +335,7 @@ impl Gfx {
             vis.SetSize(Vector2 { X: w as f32, Y: ht as f32 })?;
             root.Children()?.InsertAtTop(&vis)?;
             t.SetRoot(&root)?;
-            Ok(Surf { h, w: w.max(1), ht: ht.max(1), sc, rtv: None, bmp: None, vis, live, _t: t })
+            Ok(Surf { h, w: w.max(1), ht: ht.max(1), sc, rtv: None, bmp: None, vis, live, hole: None, _t: t })
         }
     }
 
@@ -586,6 +588,10 @@ impl Gfx {
     pub fn bmp(&self, b: &ID2D1Bitmap1, a: R, op: f32) {
         unsafe { self.d2.DrawBitmap(b, Some(&a.d2()), op.clamp(0.0, 1.0), D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) }
     }
+    // a piece of a picture, in its pixels
+    pub fn part(&self, b: &ID2D1Bitmap1, from: R, a: R, op: f32) {
+        unsafe { self.d2.DrawBitmap(b, Some(&a.d2()), op.clamp(0.0, 1.0), D2D1_INTERPOLATION_MODE_LINEAR, Some(&from.d2()), None) }
+    }
     pub fn bmp_from(&self, w: u32, h: u32, px: &[u8]) -> Option<ID2D1Bitmap1> {
         unsafe { self.d2.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr() as _), w * 4, &props(D2D1_BITMAP_OPTIONS_NONE)).ok() }
     }
@@ -730,6 +736,30 @@ impl Surf {
         if let Some(v) = &self.live {
             let _ = v.SetIsVisible(on);
         }
+    }
+
+    // the live view only inside of this
+    pub fn hug(&mut self, g: &Gfx, a: R, rad: f32) -> Result<()> {
+        let Some(v) = &self.live else { return Ok(()) };
+        if self.hole.is_none() {
+            let q = g.comp.CreateRoundedRectangleGeometry()?;
+            v.SetClip(&g.comp.CreateGeometricClipWithGeometry(&q)?)?;
+            self.hole = Some(q);
+        }
+        let (q, s) = (self.hole.as_ref().unwrap(), g.s.get());
+        q.SetOffset(Vector2 { X: a.x * s, Y: a.y * s })?;
+        q.SetSize(Vector2 { X: a.w * s, Y: a.h * s })?;
+        q.SetCornerRadius(Vector2 { X: rad * s, Y: rad * s })
+    }
+
+    // what was drawn since begin()
+    pub fn copy(&self, g: &Gfx) -> Result<ID2D1Bitmap1> {
+        let (v, b) = g.tex(self.w, self.ht)?;
+        unsafe {
+            let from: ID3D11Texture2D = self.sc.GetBuffer(0)?;
+            g.dc.CopyResource(&v.GetResource()?, &from);
+        }
+        Ok(b)
     }
 
     // clears the frame; then glass(), then pen()

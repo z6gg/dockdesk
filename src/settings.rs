@@ -3,6 +3,7 @@ use crate::cfg::*;
 use crate::desk;
 use crate::dock::{INTROS, MINIS, MINI_MAX, MINI_MIN};
 use crate::gfx::*;
+use crate::news::News;
 use crate::ui::*;
 use crate::update::{self, St};
 use crate::win::Win;
@@ -299,7 +300,7 @@ impl Settings {
         }
     }
 
-    pub fn frame(&mut self, cx: &mut Cx, dt: f32) -> bool {
+    pub fn frame(&mut self, cx: &mut Cx, dt: f32, mut news: Option<&mut News>) -> bool {
         let g = cx.g.clone();
         self.dock = self.dock.min(cx.cfg.docks.len() - 1);
         cx.cfg.turn(self.dock);
@@ -312,7 +313,7 @@ impl Settings {
         let (upd, logo) = (cx.up.clone(), self.logo.clone());
         let mut out = vec![];
         let mut ch = false;
-        let mv = self.win.frame(&g, &look, dt, |u, p, a| {
+        let mv = self.win.frame_with(&g, &look.calm(), dt, news.as_deref_mut(), |u, p, a| {
             // pages on the left; only their icons when there's little room
             let slim = u.ease(id("slim"), (a.w < 600.0) as u8 as f32, 18.0);
             let sw = mix(192.0, 56.0, slim);
@@ -529,6 +530,11 @@ impl Settings {
                             }
                         }
                         if k.on("Colors") {
+                            let t = "The settings, the task manager, menus and popups get plain colors instead of the dock's";
+                            k.toggle("Easy To Read Windows And Menus", t, &mut c.plain);
+                            if c.plain {
+                                k.choose("Their Colors", &["Like Windows", "Dark", "Light"], &mut c.plain_as);
+                            }
                             k.toggle("Use A Secondary Color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
                             if c.acc_on {
                                 k.toggle("Follow The Windows Accent Color", "", &mut c.acc_win);
@@ -749,6 +755,9 @@ impl Settings {
             cx.out.push(Cmd::Changed);
         }
         cx.out.extend(out);
+        if let Some(n) = news {
+            n.said(&mut cx.out);
+        }
         mv
     }
 }

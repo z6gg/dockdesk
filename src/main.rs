@@ -10,6 +10,7 @@ mod gfx;
 mod keys;
 mod menu;
 mod news;
+mod out;
 mod pick;
 mod procs;
 mod settings;
@@ -24,6 +25,7 @@ use dock::{Dock, What};
 use gfx::{Back, Gfx};
 use menu::{Entry, Menu};
 use news::News;
+use out::Out;
 use pick::Pick;
 use settings::Settings;
 use std::cell::{Cell, RefCell};
@@ -58,6 +60,8 @@ pub const TASKS: isize = 5;
 const VEIL: isize = 6;
 pub const PICK: isize = 7;
 pub const NEWS: isize = 8;
+// what the task manager's last moments play in
+pub const OUT: isize = 9;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_WAKE: u32 = WM_APP + 2;
@@ -137,10 +141,10 @@ pub enum Cmd {
     Back(String, isize, i32, i32),
     Pick,
     PickDone,
-    // look for a newer version, get it, tell about it
+    // look for a newer version, get it, tell about it: because somebody asked, or by itself
     Check,
     Update,
-    News,
+    News(bool),
     NewsDone,
     Web(String),
     // into a dock or out of it
@@ -215,12 +219,15 @@ struct App {
     last_dt: f32,
     menu: Option<Menu>,
     sets: Option<Settings>,
+    // closed, but there until the popup that was in it is out, for that many frames
+    old: Option<(Settings, u8)>,
     tasks: Option<Tasks>,
+    out: Option<Out>,
     pick: Option<Pick>,
     news: Option<News>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    live: [bool; 6],
+    live: [bool; 7],
     last: Option<Instant>,
     begun: bool,
     listed: bool,
@@ -396,6 +403,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             return LRESULT(1);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_NCHITTEST if k == OUT => return LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE if k == DOCK && !TYPING.get() => return LRESULT(MA_NOACTIVATE as isize),
         // the dock stays on the desktop, whatever happens to it
         WM_WINDOWPOSCHANGING if k == DOCK || k == VEIL => {
@@ -815,7 +823,7 @@ impl App {
             }
         }
         cx.dirty = true;
-        self.live = [true; 6];
+        self.live = [true; 7];
     }
 
     // its icons go to another one
@@ -855,7 +863,7 @@ impl App {
         (self.cur, self.asked) = (0, 0);
         cx.dirty = true;
         self.sync();
-        self.live = [true; 6];
+        self.live = [true; 7];
     }
 
     fn to_dock(&mut self, k: &str, from: usize, to: usize, at: Option<(i32, i32)>) {
@@ -984,16 +992,22 @@ impl App {
                 if e.m == WM_CLOSE {
                     if let Some(s) = self.sets.take() {
                         keys::record(None);
-                        unsafe {
-                            let _ = DestroyWindow(s.win.surf.h);
+                        if let Some(n) = &mut self.news {
+                            n.leave(cx);
                         }
+                        if let Some((o, _)) = self.old.replace((s, 3)) {
+                            shut(o.win.surf.h);
+                        }
+                        (self.live[2], self.live[5]) = (true, true);
                     }
                 } else if let Some(s) = &mut self.sets {
                     // a click is drawn before the next one is looked at
                     if s.win.ui.rel && e.m == WM_LBUTTONDOWN {
-                        s.frame(cx, 0.001);
+                        s.frame(cx, 0.001, self.news.as_mut());
                     }
                     s.win.event(&cx.g, e.m, e.w, e.l);
+                    // it may be gone from the screen now, or back
+                    self.live[5] |= self.news.is_some();
                     if e.m == WM_KILLFOCUS {
                         s.unrecord();
                     }
@@ -1006,7 +1020,18 @@ impl App {
                         cx.cfg.tasks_at = Some(t.win.at());
                         cx.cfg.tasks_on = false;
                         cx.dirty = true;
-                        shut(t.win.surf.h);
+                        let h = t.win.surf.h;
+                        if let Some(mut o) = self.out.take() {
+                            o.end();
+                        }
+                        match Out::new(cx, t) {
+                            Ok(o) => self.out = Some(o),
+                            Err(e) => {
+                                log(&format!("out: {e}"));
+                                shut(h);
+                            }
+                        }
+                        self.live[6] = true;
                     }
                 } else if let Some(t) = &mut self.tasks {
                     if t.win.ui.rel && e.m == WM_LBUTTONDOWN {
@@ -1034,7 +1059,10 @@ impl App {
                 if e.m == WM_CLOSE {
                     cx.out.push(Cmd::NewsDone);
                 } else if let Some(n) = &mut self.news {
-                    n.win.event(&cx.g, e.m, e.w, e.l);
+                    n.event(&cx.g, e.m, e.w, e.l);
+                    if e.m == WM_EXITSIZEMOVE {
+                        n.moved();
+                    }
                     self.live[5] = true;
                 }
             }
@@ -1088,7 +1116,7 @@ impl App {
                         n("Quit", "\u{E711}", Cmd::Quit),
                     ];
                     if let Some(u) = &self.cx.up.new {
-                        l.insert(0, n(&format!("Update To {}", u.ver), "\u{E896}", Cmd::News));
+                        l.insert(0, n(&format!("Update To {}", u.ver), "\u{E896}", Cmd::News(true)));
                         l.insert(1, Entry::line());
                     }
                     self.popup(l);
@@ -1148,7 +1176,7 @@ impl App {
                                 desk::icons(self.cx.cfg.desk, false);
                             }
                         }
-                        self.live = [true; 6];
+                        self.live = [true; 7];
                     }
                     T_CHECK => {
                         self.after(T_CHECK, 24 * HOUR);
@@ -1162,7 +1190,7 @@ impl App {
                     {
                         self.after(e.w, HOUR / 6)
                     }
-                    T_NEWS => self.cx.out.push(Cmd::News),
+                    T_NEWS => self.cx.out.push(Cmd::News(false)),
                     T_CHANGES => {
                         let was = std::mem::replace(&mut self.cx.cfg.seen, update::ver());
                         self.cx.dirty = true;
@@ -1244,7 +1272,7 @@ impl App {
                     }
                     Err(e) => log(&format!("wallpaper: {e}")),
                 }
-                self.live = [true; 6];
+                self.live = [true; 7];
             }
             Msg::Later => self.after(T_WALL, 120),
             Msg::Up(asked, l) => {
@@ -1260,7 +1288,7 @@ impl App {
                     Err(e) if asked => up.st = St::Failed(e),
                     _ => self.after(T_CHECK, HOUR),
                 }
-                self.live[2] = true;
+                (self.live[2], self.live[5]) = (true, true);
             }
             Msg::Load(k) => {
                 self.cx.up.st = St::Loading(k);
@@ -1315,8 +1343,8 @@ impl App {
                         Err(e) => return log(&format!("settings: {e}")),
                     }
                 }
-                self.live[2] = true;
-                self.sets.as_mut().unwrap().frame(&mut self.cx, 0.016);
+                (self.live[2], self.live[5]) = (true, true);
+                self.sets.as_mut().unwrap().frame(&mut self.cx, 0.016, self.news.as_mut());
                 self.dress();
                 self.sets.as_mut().unwrap().win.show(true);
             }
@@ -1368,7 +1396,7 @@ impl App {
                     d.settle(cx);
                 }
                 cx.dirty = true;
-                self.live = [true; 6];
+                self.live = [true; 7];
                 if self.auto != self.cx.cfg.auto {
                     self.auto = self.cx.cfg.auto;
                 }
@@ -1424,20 +1452,12 @@ impl App {
                 });
             }
             Cmd::Changes(was) => {
-                if let Some(n) = self.news.take() {
-                    unsafe {
-                        let _ = DestroyWindow(n.win.surf.h);
-                    }
-                }
-                match News::changes(cx, &was) {
-                    Ok(n) => {
-                        self.live[5] = true;
-                        let n = self.news.insert(n);
-                        n.frame(cx, 0.016);
-                        n.win.show(false);
-                    }
-                    Err(e) => log(&format!("changes: {e}")),
-                }
+                let n = News::changes(cx, &was);
+                self.news = Some(match self.news.take() {
+                    Some(o) => n.after(o),
+                    _ => n,
+                });
+                self.live[5] = true;
             }
             Cmd::Back(k, h, x, y) => {
                 if let Some(i) = self.dock_of(h) {
@@ -1483,29 +1503,24 @@ impl App {
                     wake();
                 });
             }
-            Cmd::News => {
+            Cmd::News(asked) => {
                 let Some(n) = &cx.up.new else { return };
                 cx.cfg.told = n.ver.clone();
                 cx.dirty = true;
-                if self.news.as_ref().is_some_and(|n| n.old()) {
-                    unsafe {
-                        let _ = DestroyWindow(self.news.take().unwrap().win.surf.h);
-                    }
-                }
-                if self.news.is_none() {
-                    match News::new(cx) {
-                        Ok(n) => self.news = Some(n),
-                        Err(e) => return log(&format!("news: {e}")),
-                    }
-                }
+                self.news = Some(match self.news.take() {
+                    Some(o) if o.old() || o.closing() => News::new(cx).after(o),
+                    Some(o) => o,
+                    _ => News::new(cx),
+                });
                 self.live[5] = true;
-                let n = self.news.as_mut().unwrap();
-                n.frame(cx, 0.016);
-                n.win.show(false);
+                // it's in there
+                if let Some(s) = self.sets.as_mut().filter(|_| asked) {
+                    s.win.show(true);
+                }
             }
             Cmd::NewsDone => {
                 if let Some(n) = &mut self.news {
-                    n.win.hide();
+                    n.close();
                     self.live[5] = true;
                 }
             }
@@ -1580,7 +1595,7 @@ impl App {
             Cmd::Mode(m) => {
                 cx.cfg.mode = m;
                 cx.dirty = true;
-                self.live = [true; 6];
+                self.live = [true; 7];
             }
             Cmd::Mini(m) => {
                 cx.cfg.d.mini_mode = m;
@@ -1610,7 +1625,7 @@ impl App {
         }
         let dt = self.last_dt * self.cx.cfg.speed.clamp(0.2, 4.0) / slow();
         let cx = &mut self.cx;
-        let was = std::mem::take(&mut self.live);
+        let mut was = std::mem::take(&mut self.live);
         if cx.wall_t < 1.0 {
             cx.wall_t = (cx.wall_t + dt * 5.0).min(1.0);
             self.live[0] = true;
@@ -1672,9 +1687,37 @@ impl App {
                 }
             }
         }
+        if was[5] {
+            if let Some(n) = &mut self.news {
+                let home = self.sets.as_ref().filter(|s| unsafe { !IsIconic(s.win.surf.h).as_bool() }).map(|s| n.home(&s.win));
+                self.live[5] |= n.step(cx, dt, home);
+                // it's drawn in there, or makes it darker on its way
+                was[2] = true;
+                if n.gone() {
+                    self.news = None;
+                }
+            }
+        }
         if was[2] {
             if let Some(s) = &mut self.sets {
-                self.live[2] |= s.frame(cx, dt);
+                self.live[2] |= s.frame(cx, dt, self.news.as_mut());
+            }
+            if let Some((s, n)) = &mut self.old {
+                *n -= 1;
+                self.live[2] = true;
+                if *n == 0 {
+                    shut(s.win.surf.h);
+                    self.old = None;
+                }
+            }
+        }
+        if was[6] {
+            if let Some(o) = &mut self.out {
+                self.live[6] = true;
+                if !o.frame(&cx.g, dt) {
+                    o.end();
+                    self.out = None;
+                }
             }
         }
         if was[3] {
@@ -1685,17 +1728,6 @@ impl App {
         if was[4] {
             if let Some(p) = &mut self.pick {
                 self.live[4] |= p.frame(cx, dt);
-            }
-        }
-        if was[5] {
-            if let Some(n) = &mut self.news {
-                self.live[5] |= n.frame(cx, dt);
-                if n.win.gone() {
-                    unsafe {
-                        let _ = DestroyWindow(n.win.surf.h);
-                    }
-                    self.news = None;
-                }
             }
         }
         self.work();
@@ -1711,7 +1743,7 @@ fn ours(p: POINT) -> bool {
         let h = WindowFromPoint(p);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        pid == std::process::id() && !matches!(GetWindowLongPtrW(h, GWLP_USERDATA), DOCK | VEIL)
+        pid == std::process::id() && !matches!(GetWindowLongPtrW(h, GWLP_USERDATA), DOCK | VEIL | OUT)
     }
 }
 
@@ -1875,12 +1907,14 @@ fn start() -> Result<()> {
         last_dt: 1.0 / 60.0,
         menu: None,
         sets: None,
+        old: None,
         tasks: None,
+        out: None,
         pick: None,
         news: None,
         tx,
         rx,
-        live: [false; 6],
+        live: [false; 7],
         last: None,
         begun: false,
         listed: false,

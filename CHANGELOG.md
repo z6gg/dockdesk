@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0
+
+### New
+- **Windows that are easy to read.** Settings > Appearance > Colors gives the settings, the task manager, menus and popups plain dark or light colors instead of the dock's.
+- **Popups move into the settings.** An update or the list of what's new waits in the corner, glides into the settings when you open them, and back out when you close them.
+- **The task manager closes with an animation.** It's the start animation you picked, backwards.
+
+### Better
+- **Quicker typing.** The caret blinks a bit faster, and letters appear and go almost at once.
+
 ## 1.2.0
 
 ### New

@@ -3,13 +3,14 @@ use crate::gfx::*;
 use crate::menu::Entry;
 use crate::procs::{self, Proc, Snap};
 use crate::ui::*;
-use crate::win::Win;
+use crate::win::{Win, BAR};
 use crate::{Cmd, Cx};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use windows::core::Result;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 const ROW: f32 = 34.0;
 const HEAD: f32 = 58.0;
@@ -48,6 +49,8 @@ pub struct Tasks {
     down: bool,
     find: String,
     scroll: f32,
+    // the scroll as it's drawn
+    sy: f32,
 }
 
 impl Drop for Tasks {
@@ -71,7 +74,20 @@ impl Tasks {
         let on = Arc::new(AtomicBool::new(true));
         let win = Win::new(cx, crate::TASKS, "Task Manager", 740.0, 580.0)?;
         procs::watch(tx, on.clone(), win.surf.h.0 as isize);
-        Ok(Self { win, on, snap: Snap::default(), got: false, groups: vec![], open: HashSet::new(), sel: None, sort: 1, down: true, find: String::new(), scroll: 0.0 })
+        Ok(Self {
+            win,
+            on,
+            snap: Snap::default(),
+            got: false,
+            groups: vec![],
+            open: HashSet::new(),
+            sel: None,
+            sort: 1,
+            down: true,
+            find: String::new(),
+            scroll: 0.0,
+            sy: 0.0,
+        })
     }
 
     pub fn take(&mut self, s: Snap) {
@@ -133,6 +149,17 @@ impl Tasks {
         out
     }
 
+    // a picture of all that's in it, without the background, and where its rows begin
+    pub fn picture(&mut self, cx: &mut Cx) -> (Option<ID2D1Bitmap1>, Vec<f32>) {
+        self.win.want = true;
+        self.frame(cx, 0.0);
+        let (top, end) = (BAR + HEAD + 1.0, self.win.surf.ht as f32 / self.win.s - FOOT);
+        let n = self.lines().len();
+        let rows = (0..=n).map(|i| top + 4.0 + i as f32 * ROW - self.sy).filter(|y| *y > top + 8.0 && *y < end - 8.0);
+        let cuts = [top].into_iter().chain(rows).chain([end]).collect();
+        (self.win.pic.take(), cuts)
+    }
+
     // a process with everything it started
     fn tree(&self, pids: &[u32]) -> Vec<u32> {
         let mut out = pids.to_vec();
@@ -150,11 +177,12 @@ impl Tasks {
 
     pub fn frame(&mut self, cx: &mut Cx, dt: f32) -> bool {
         let g = cx.g.clone();
-        let c = cx.cfg.clone();
+        let c = cx.cfg.calm();
         let lines = self.lines();
         let (mut sel, mut sort, mut down, mut find, mut scroll) = (self.sel.clone(), self.sort, self.down, self.find.clone(), self.scroll);
         let mut open = std::mem::take(&mut self.open);
         let (snap, got) = (&self.snap, self.got);
+        let mut seen = self.sy;
         let s = self.win.s;
         let mut out = vec![];
         let mut menu: Option<usize> = None;
@@ -234,6 +262,7 @@ impl Tasks {
             }
             scroll = scroll.clamp(0.0, most);
             let sy = u.ease(id("scroll"), scroll, 22.0);
+            seen = sy;
             u.area = Some(v);
             g.clip(v);
             for (i, l) in lines.iter().enumerate() {
@@ -347,6 +376,7 @@ impl Tasks {
             cx.menu = Some(m);
         }
         (self.sel, self.sort, self.down, self.find, self.scroll, self.open) = (sel, sort, down, find, scroll, open);
+        self.sy = seen;
         cx.out.extend(out);
         mv
     }

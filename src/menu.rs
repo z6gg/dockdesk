@@ -409,7 +409,7 @@ impl Menu {
         if self.surf.begin(&g, self.s).is_err() {
             return mv;
         }
-        let c = &cx.cfg;
+        let c = &cx.cfg.calm();
         let o = self.open.x.clamp(0.0, 1.0);
         // readable over anything
         let min = if c.mode == crate::cfg::GLASS { 0.62 } else { 0.7 };

@@ -44,6 +44,11 @@ pub fn accent() -> u32 {
     (c & 255) << 16 | (c & 0xff00) | (c >> 16 & 255)
 }
 
+// apps are light in Windows' own settings
+pub fn light() -> bool {
+    reg_num(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme") == Some(1)
+}
+
 // what starts with Windows is another copy, or this one where it was before
 pub fn strayed() -> bool {
     reg_str(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", "DockDesk").is_some_and(|t| t != format!("\"{}\"", exe().display()))

@@ -2,6 +2,7 @@
 use crate::anim::Sp;
 use crate::cfg::*;
 use crate::gfx::*;
+use crate::news::News;
 use crate::ui::*;
 use crate::Cx;
 use windows::core::{Result, HSTRING};
@@ -16,11 +17,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const BAR: f32 = 42.0;
 // the three buttons at the right of the bar
 pub const BTNS: f32 = 118.0;
-const LOGO: f32 = 20.0;
+pub const LOGO: f32 = 20.0;
 // what the task manager and the news have of them: only the X
 pub const ONE: f32 = 46.0;
 // the least there is of the background's own colour, so everything stays easy to read
-fn least(mode: usize) -> f32 {
+pub fn least(mode: usize) -> f32 {
     [0.94, 0.8, 0.62][mode]
 }
 
@@ -28,6 +29,37 @@ pub fn sink(h: HWND) {
     unsafe {
         let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
+}
+
+// the name at the top, and the buttons; which one was clicked
+pub fn bar(u: &mut Ui, g: &Gfx, p: &Pal, a: R, title: &str, logo: Option<&ID2D1Bitmap1>, one: bool, big: bool) -> Option<usize> {
+    let mut x = a.x + 18.0;
+    if let Some(b) = logo {
+        let s = g.scale();
+        let q = |v: f32| (v * s).round() / s;
+        let z = q(LOGO);
+        g.bmp(b, r(a.x + q(16.0), a.y + q((BAR - z) / 2.0), z, z), 1.0);
+        x = a.x + 45.0;
+    }
+    let btns = if one { ONE } else { BTNS };
+    g.text(title, r(x, a.y, a.right() - btns - x - 2.0, BAR), if logo.is_some() { 13.5 } else { 13.0 }, 600, p.text, Al::L);
+    let mut out = None;
+    for (i, t) in ["\u{E921}", if big { "\u{E923}" } else { "\u{E922}" }, "\u{E8BB}"].iter().enumerate().skip(one as usize * 2) {
+        let b = r(a.right() - 112.0 + i as f32 * 36.0, a.y + 8.0, 32.0, 26.0);
+        let key = id("bar") + i as u64 * 8;
+        if u.click(key, b) {
+            out = Some(i);
+        }
+        let o = u.over(b) as u8 as f32;
+        let o = u.ease(key, o, 26.0);
+        let q = (u.act == key) as u8 as f32;
+        let q = u.ease(key ^ 1, q, 34.0);
+        let red = i == 2;
+        g.fill(b.grow(-q), 8.0, alpha(if red { hex(0xe5484d, 1.0) } else { p.hover }, o));
+        let ink = if red { [0, 1, 2, 3].map(|j| p.sub[j] + (1.0 - p.sub[j]) * o) } else { p.sub };
+        g.glyph(t, b, 10.0, ink);
+    }
+    out
 }
 
 pub struct Win {
@@ -40,6 +72,9 @@ pub struct Win {
     track: bool,
     one: bool,
     vis: Sp,
+    // the next frame is only for a picture of it, without the background
+    pub want: bool,
+    pub pic: Option<ID2D1Bitmap1>,
 }
 
 impl Win {
@@ -92,6 +127,8 @@ impl Win {
             track: false,
             one,
             vis: Sp { x: 0.0, v: 0.0, to: 1.0 },
+            want: false,
+            pic: None,
         })
     }
 
@@ -101,6 +138,18 @@ impl Win {
     }
     pub fn hide(&mut self) {
         self.vis.to = 0.0;
+    }
+    // not hidden after all; or there at once
+    pub fn stay(&mut self, now: bool) {
+        self.vis.to = 1.0;
+        if now {
+            self.vis.set(1.0);
+        }
+    }
+    pub fn put(&self, x: i32, y: i32) {
+        unsafe {
+            let _ = SetWindowPos(self.surf.h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
     // faded away after hide()
     pub fn gone(&self) -> bool {
@@ -167,8 +216,16 @@ impl Win {
 
     // f draws below the bar; true while something moves
     pub fn frame(&mut self, g: &Gfx, c: &Cfg, dt: f32, f: impl FnOnce(&mut Ui, &Pal, R)) -> bool {
+        self.frame_with(g, c, dt, None, f)
+    }
+    // the same with a popup in it, which has the mouse and the keys for itself
+    pub fn frame_with(&mut self, g: &Gfx, c: &Cfg, dt: f32, mut news: Option<&mut News>, f: impl FnOnce(&mut Ui, &Pal, R)) -> bool {
         if self.surf.begin(g, self.s).is_err() {
             return false;
+        }
+        let mouse = (self.ui.mx, self.ui.my, self.ui.down);
+        if let Some(n) = &mut news {
+            n.take(&mut self.ui);
         }
         let u = &mut self.ui;
         (u.dt, u.moving, u.hand, u.ibeam) = (dt, false, false, false);
@@ -177,7 +234,9 @@ impl Win {
         self.surf.live(live_blur(c.mode, k));
         // Windows rounds the corners itself, so the glass goes a bit beyond them
         let min = least(c.mode);
-        g.glass(&self.surf, r(0.0, 0.0, w, h), 8.0, c.mode, k, min, None, 1.0, 0.0);
+        if !self.want {
+            g.glass(&self.surf, r(0.0, 0.0, w, h), 8.0, c.mode, k, min, None, 1.0, 0.0);
+        }
         let (p, inking) = self.ink.pal(c, 0.2, min, dt);
         let fading = self.vis.step(dt, 18.0);
         self.surf.fade(self.vis.x.clamp(0.0, 1.0));
@@ -188,48 +247,34 @@ impl Win {
             }
             crate::LEAVING.set(false);
         }
-        let btns = if self.one { ONE } else { BTNS };
         let u = &mut self.ui;
         u.moving = inking || fading;
         let hwnd = self.surf.h;
-        let (title, one, s, logo) = (self.title, self.one, self.s, self.logo.clone());
+        let (title, one, logo) = (self.title, self.one, self.logo.as_ref());
         self.surf.pen(g, || {
-            let mut x = 18.0;
-            if let Some(b) = &logo {
-                let z = (LOGO * s).round() / s;
-                let q = |v: f32| (v * s).round() / s;
-                g.bmp(b, r(q(16.0), q((BAR - z) / 2.0), z, z), 1.0);
-                x = 45.0;
-            }
-            g.text(title, r(x, 0.0, w - btns - x - 2.0, BAR), if logo.is_some() { 13.5 } else { 13.0 }, 600, p.text, Al::L);
             let big = unsafe { IsZoomed(hwnd).as_bool() };
-            for (i, t) in ["\u{E921}", if big { "\u{E923}" } else { "\u{E922}" }, "\u{E8BB}"].iter().enumerate().skip(one as usize * 2) {
-                let b = r(w - 112.0 + i as f32 * 36.0, 8.0, 32.0, 26.0);
-                let key = id("bar") + i as u64 * 8;
-                let hit = u.click(key, b);
-                let o = u.over(b) as u8 as f32;
-                let o = u.ease(key, o, 26.0);
-                let q = (u.act == key) as u8 as f32;
-                let q = u.ease(key ^ 1, q, 34.0);
-                let red = i == 2;
-                g.fill(b.grow(-q), 8.0, alpha(if red { hex(0xe5484d, 1.0) } else { p.hover }, o));
-                let ink = if red { [0, 1, 2, 3].map(|j| p.sub[j] + (1.0 - p.sub[j]) * o) } else { p.sub };
-                g.glyph(t, b, 10.0, ink);
-                if hit {
-                    unsafe {
-                        let _ = match i {
-                            0 => PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0)),
-                            1 => PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(if big { SC_RESTORE } else { SC_MAXIMIZE } as usize), LPARAM(0)),
-                            _ => PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)),
-                        };
-                    }
+            if let Some(i) = bar(u, g, &p, r(0.0, 0.0, w, h), title, logo, one, big) {
+                unsafe {
+                    let _ = match i {
+                        0 => PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0)),
+                        1 => PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(if big { SC_RESTORE } else { SC_MAXIMIZE } as usize), LPARAM(0)),
+                        _ => PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)),
+                    };
                 }
             }
             f(u, &p, r(0.0, BAR, w, h - BAR));
         });
+        if std::mem::take(&mut self.want) {
+            self.pic = self.surf.copy(g).ok();
+            return false;
+        }
+        if let Some(n) = news {
+            n.card(&self.surf, g, c, dt, &mut self.ui);
+        }
         self.surf.show();
         let u = &mut self.ui;
         u.done();
+        (u.mx, u.my, u.down) = mouse;
         crate::cursor(if u.ibeam {
             IDC_IBEAM
         } else if u.hand {

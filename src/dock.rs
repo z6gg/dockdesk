@@ -271,7 +271,7 @@ pub fn work(px: f32, py: f32) -> RECT {
     monitor(px, py, false)
 }
 
-fn monitor(px: f32, py: f32, all: bool) -> RECT {
+pub fn monitor(px: f32, py: f32, all: bool) -> RECT {
     unsafe {
         let m = MonitorFromPoint(POINT { x: px as i32, y: py as i32 }, MONITOR_DEFAULTTONEAREST);
         let mut i = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -2938,15 +2938,18 @@ impl Dock {
         let lum = behind(cx, self.aimed());
         let (p, inking) = self.ink.pal(&c, lum, 0.0, dt);
         let look = c.dressed();
+        // what comes up over the dock can be plainer than the dock
+        let easy = c.calm();
+        let calm = easy.dressed();
         // a new wallpaper fades in over the one before it
-        let glass = |cx: &Cx, surf: &Surf, look: &Look, a: R, rad: f32, min: f32, fade: f32, shadow: f32, bump: Option<(R, f32)>| {
+        let glass = |cx: &Cx, surf: &Surf, (mode, look): (usize, &Look), a: R, rad: f32, min: f32, fade: f32, shadow: f32, bump: Option<(R, f32)>| {
             let new = cx.wall.as_ref().map(|w| (w, 0.0, 0.0));
             match cx.wall_was.as_ref().filter(|_| cx.wall_t < 1.0) {
                 Some(w) => {
-                    g.glass2(surf, a, rad, c.mode, look, min, Some((w, 0.0, 0.0)), fade, shadow, bump);
-                    g.glass2(surf, a, rad, c.mode, look, min, new, fade * cx.wall_t, 0.0, bump);
+                    g.glass2(surf, a, rad, mode, look, min, Some((w, 0.0, 0.0)), fade, shadow, bump);
+                    g.glass2(surf, a, rad, mode, look, min, new, fade * cx.wall_t, 0.0, bump);
                 }
-                _ => g.glass2(surf, a, rad, c.mode, look, min, new, fade, shadow, bump),
+                _ => g.glass2(surf, a, rad, mode, look, min, new, fade, shadow, bump),
             }
         };
         // while it comes in it's a round piece, and its corners settle as it opens
@@ -2981,7 +2984,7 @@ impl Dock {
         });
         // at the edge of the screen it's cut off, not round
         g.cut.set(strip.map(|s| self.nook.a.grow(s.1 * 2.0)));
-        glass(cx, &self.surf, &look, cur, round, 0.0, v, c.shadow, strip.map(|s| (s.0, 6.0)).or(bump));
+        glass(cx, &self.surf, (c.mode, &look), cur, round, 0.0, v, c.shadow, strip.map(|s| (s.0, 6.0)).or(bump));
         g.cut.set(None);
         // without a background only the wallpaper is behind the name
         let bare = c.name_back != FULL && c.name_back != BUMP;
@@ -3156,9 +3159,9 @@ impl Dock {
             let (tx, ty) = self.its.get(&key).map_or(full.mid(), |i| (org.0 + i.x.x, org.1 + i.y.x - if c.labels { LABEL / 2.0 } else { 0.0 }));
             let cur = r(mix(tx - n / 2.0, full.x, t), mix(ty - n / 2.0, full.y, t), mix(n, full.w, t), mix(n, full.h, t));
             let shown = (t * 5.0).min(1.0) * v;
-            glass(cx, surf, &look, cur, mix(n * 0.24, c.radius.clamp(12.0, 22.0), t), 0.7, shown, c.shadow.max(0.3) * t, None);
+            glass(cx, surf, (easy.mode, &calm), cur, mix(n * 0.24, easy.radius.clamp(12.0, 22.0), t), 0.7, shown, c.shadow.max(0.3) * t, None);
             let mut own = Ink::default();
-            let (p, _) = own.pal(&c, behind(cx, full), 0.7, dt);
+            let (p, _) = own.pal(&easy, behind(cx, full), 0.7, dt);
             surf.pen(&g, || {
                 let q = r(cur.x + 14.0, cur.y + 4.0, cur.w - 28.0, NAME);
                 match &mut edit {
@@ -3193,10 +3196,10 @@ impl Dock {
         if a > 0.01 {
             let q = self.tip_box();
             // it's too small for all that glass does
-            let calm = Look { small: true, refract: look.refract.min(8.0), depth: look.depth.min(8.0), disp: 0.0, ..look.clone() };
-            glass(cx, surf, &calm, q, 10.0, 0.7, a, 0.22, None);
+            let tip = Look { small: true, refract: calm.refract.min(8.0), depth: calm.depth.min(8.0), disp: 0.0, ..calm.clone() };
+            glass(cx, surf, (easy.mode, &tip), q, 10.0, 0.7, a, 0.22, None);
             let mut own = Ink::default();
-            let (p, _) = own.pal(&c, behind(cx, q), 0.7, dt);
+            let (p, _) = own.pal(&easy, behind(cx, q), 0.7, dt);
             surf.pen(&g, || match &mut edit {
                 Some((What::Item(_), e)) => e.draw(&g, r(q.x + 11.0, q.y, q.w - 22.0, q.h), Al::M, &p, dt),
                 _ => {

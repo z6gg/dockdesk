@@ -70,7 +70,8 @@ There is more:
 - **Minidock** turns a dock into one small button that opens when you click it: floating, extending from an edge of the screen, or as an island.
 - **Desktop Mode** leaves your icons on the desktop and only puts the ones you choose into a dock.
 - **A small task manager** that stays on the desktop, or the one from Windows if you prefer it.
-- **Six ways to appear** when Windows starts.
+- **Six ways to appear** when Windows starts, and the task manager closes the same way.
+- **Easy to read** if you want it: plain dark or light colors for every window, menu and popup, whatever the docks look like.
 - **A shortcut** of your choice for the settings, from anywhere.
 - **Light on your PC.** It's one small program without a browser inside, and it sleeps while nothing on it moves.
 
@@ -107,7 +108,7 @@ From a script or a shortcut: `DockDesk.exe --tasks` opens the task manager, `--h
 
 ## Updates
 
-DockDesk looks for a newer version once a day and tells you when there is one. **Update** gets it from this page, checks that it arrived undamaged and starts the new version. Nothing is installed without asking.
+DockDesk looks for a newer version once a day and tells you when there is one, in the corner of the screen or in the settings if they're open. **Update** gets it from this page, checks that it arrived undamaged and starts the new version. Nothing is installed without asking.
 
 **Settings > About** has a button to look right away, and the switch to turn the daily check off. That check is the only thing DockDesk ever does online, and it sends nothing about you.
 
@@ -135,7 +136,8 @@ The setup is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `ins
 - `dock.rs`: the dock. Its window covers the whole desktop and a region leaves only the dock for the mouse, so moving and resizing never moves a window
 - `desk.rs`: Explorer's icons, the wallpaper, what the shell does
 - `fall.rs`: the physics of loose icons
-- `update.rs`, `news.rs`: updates
+- `update.rs`, `news.rs`: updates and the popup about them
+- `out.rs`: how the task manager leaves
 - `win.rs`, `settings.rs`, `tasks.rs`, `menu.rs`, `pick.rs`, `ui.rs`: everything else you see
 
 </details>

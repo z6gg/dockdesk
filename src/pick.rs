@@ -41,7 +41,7 @@ impl Pick {
     pub fn frame(&mut self, cx: &mut Cx, dt: f32) -> bool {
         let g = cx.g.clone();
         self.dock = self.dock.min(cx.cfg.docks.len() - 1);
-        let look = cx.cfg.clone();
+        let look = cx.cfg.calm();
         let (dock, n) = (self.dock, look.docks.len());
         let (mut find, mut scroll, mut at, mut page, mut turn) = (std::mem::take(&mut self.find), self.scroll, self.at, self.page, self.turn);
         let mut out = vec![];

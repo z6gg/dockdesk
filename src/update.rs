@@ -44,7 +44,7 @@ pub struct Up {
 
 pub fn ver() -> String {
     // for tests: be an older one
-    std::env::var("DOCKDESK_VER").ok().filter(|_| crate::quiet()).unwrap_or(env!("CARGO_PKG_VERSION").into())
+    std::env::var("DOCKDESK_VER").ok().filter(|_| crate::quiet() || std::env::var("DOCKDESK_SLOW").is_ok()).unwrap_or(env!("CARGO_PKG_VERSION").into())
 }
 
 pub fn newer(a: &str, b: &str) -> bool {

@@ -88,16 +88,18 @@ fn one(c: &Cfg, l: f32, light: bool) -> Pal {
     } else {
         (hex(ink, 0.92), if light { hex(0xffffff, 1.0) } else { hex(0x141417, 1.0) })
     };
+    let clear = c.look().clear;
+    let k = |a: f32, b: f32| if clear { b } else { a };
     Pal {
         text: hex(ink, 1.0),
-        sub: hex(ink, 0.66),
-        faint: hex(ink, 0.42),
-        line: v(0.09),
-        hover: v(0.08),
-        sel: if c.acc_on { alpha(acc, 0.28) } else { v(0.14) },
+        sub: hex(ink, k(0.66, 0.82)),
+        faint: hex(ink, k(0.42, 0.62)),
+        line: v(k(0.09, 0.13)),
+        hover: v(k(0.08, 0.1)),
+        sel: if c.acc_on { alpha(acc, 0.28) } else { v(k(0.14, 0.17)) },
         acc,
         on_acc,
-        field: v(0.07),
+        field: v(k(0.07, 0.1)),
         red: if light { hex(0xc42b1c, 1.0) } else { hex(0xff6b61, 1.0) },
     }
 }
@@ -315,7 +317,7 @@ impl Edit {
         }
         self.org.step(dt, 60.0);
         for c in self.t.iter_mut().chain(self.gone.iter_mut()) {
-            c.a.step(dt, 48.0);
+            c.a.step(dt, 130.0);
         }
         self.gone.retain(|c| c.a.x > 0.02);
         self.blink += dt;
@@ -337,7 +339,7 @@ impl Edit {
             }
         }
         // a soft blink: on for a while, then it breathes
-        let b = if self.blink < 0.5 { 1.0 } else { 0.5 + 0.5 * ((self.blink - 0.5) * 5.6).cos() };
+        let b = if self.blink < 0.35 { 1.0 } else { 0.5 + 0.5 * ((self.blink - 0.35) * 8.4).cos() };
         g.fill(r(o + self.caret.x - 0.75, y + 1.0, 1.6, lh - 2.0), 1.0, alpha(p.acc, b));
         g.unclip();
     }

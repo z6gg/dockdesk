@@ -33,6 +33,9 @@ pub struct Look {
     // for the name of an icon: light only at the corners
     #[serde(skip)]
     pub small: bool,
+    // made for reading: the paler texts are stronger
+    #[serde(skip)]
+    pub clear: bool,
 }
 
 impl Default for Look {
@@ -62,6 +65,7 @@ pub fn look(mode: usize) -> Look {
         angle: 45.0,
         roam: true,
         small: false,
+        clear: false,
     };
     match mode {
         ACRYLIC => Look { opacity: 0.6, blur: 40.0, sat: 1.35, line: true, ..l },
@@ -274,6 +278,10 @@ pub struct Cfg {
     pub acc_win: bool,
     pub acc: u32,
 
+    // windows, menus and popups in plain colors instead of the dock's: 0 as Windows is, 1 dark, 2 light
+    pub plain: bool,
+    pub plain_as: usize,
+
     pub key: String,
     pub key_mod: u32,
     pub key_vk: u32,
@@ -332,6 +340,8 @@ impl Default for Cfg {
             acc_on: false,
             acc_win: true,
             acc: 0x4c8dff,
+            plain: false,
+            plain_as: 0,
             key: String::new(),
             key_mod: 0,
             key_vk: 0,
@@ -482,6 +492,17 @@ impl Cfg {
             k.border = (k.border * 1.7).min(1.0);
         }
         k
+    }
+    // what everything but the docks wears: the same as they do, or something plain that's easy to read
+    pub fn calm(&self) -> Self {
+        let mut c = self.clone();
+        if c.plain {
+            let light = if c.plain_as == 0 { crate::desk::light() } else { c.plain_as == 2 };
+            let (color, line_c) = if light { (0xf7f7f9, 0x000000) } else { (0x1f1f23, 0xffffff) };
+            (c.mode, c.radius) = (SOLID, 10.0);
+            c.looks[SOLID] = Look { color, line_c, opacity: 1.0, border: 0.16, line: true, line_own: true, clear: true, ..look(SOLID) };
+        }
+        c
     }
     pub fn look(&self) -> &Look {
         &self.looks[self.mode]
