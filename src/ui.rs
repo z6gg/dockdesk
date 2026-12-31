@@ -2,6 +2,7 @@
 use crate::anim::*;
 use crate::cfg::*;
 use crate::gfx::*;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
@@ -37,7 +38,7 @@ impl Ink {
     pub fn pal(&mut self, c: &Cfg, behind: f32, min: f32, dt: f32) -> (Pal, bool) {
         let l = shine(c, behind, min);
         // not back and forth around the middle
-        self.k.to = (l > if self.k.to > 0.5 { 0.5 } else { 0.56 }) as u8 as f32;
+        self.k.to = (l > if self.k.to > 0.5 { 0.47 } else { 0.53 }) as u8 as f32;
         if !self.on {
             self.on = true;
             self.k.set(self.k.to);
@@ -68,8 +69,55 @@ impl Ink {
     }
 }
 
+// each text on its own, for a dock that's over something light and something dark at once
+#[derive(Default)]
+pub struct Tones {
+    all: RefCell<HashMap<u64, Sp>>,
+    // what the whole dock has
+    main: Cell<f32>,
+    dt: Cell<f32>,
+    moving: Cell<bool>,
+}
+
+impl Tones {
+    pub fn start(&self, ink: &Ink, dt: f32) {
+        self.main.set(ink.k.to);
+        self.dt.set(dt);
+        self.moving.set(false);
+    }
+    pub fn moving(&self) -> bool {
+        self.moving.get()
+    }
+    // how dark the text is, 0 to 1, over something this light
+    pub fn at(&self, key: u64, l: f32) -> f32 {
+        let mut all = self.all.borrow_mut();
+        let new = !all.contains_key(&key);
+        let k = all.entry(key).or_default();
+        // like the others unless that's hard to read, so it doesn't get patchy; and not back and forth
+        let edge = if self.main.get() > 0.5 { 0.42 } else { 0.58 };
+        let edge = if new { edge } else { edge + if k.to > 0.5 { -0.03 } else { 0.03 } };
+        k.to = (l > edge) as u8 as f32;
+        if new {
+            k.set(k.to);
+        }
+        if k.step(self.dt.get(), 14.0) {
+            self.moving.set(true);
+        }
+        k.x.clamp(0.0, 1.0)
+    }
+}
+
+// a text's color, that much darker, as strong as it was
+pub fn tone(k: f32, c: C) -> C {
+    let (a, b) = (hex(LIGHT, 1.0), hex(DARK, 1.0));
+    [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k), c[3]]
+}
+
+const LIGHT: u32 = 0xf6f6f8;
+const DARK: u32 = 0x16161a;
+
 fn one(c: &Cfg, l: f32, light: bool) -> Pal {
-    let (ink, n) = if light { (0x16161a, 0.0) } else { (0xf6f6f8, 1.0) };
+    let (ink, n) = if light { (DARK, 0.0) } else { (LIGHT, 1.0) };
     let v = |a: f32| [n, n, n, a];
     let ac = if c.acc_win { crate::desk::accent() } else { c.acc };
     let (acc, on_acc) = if c.acc_on {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+### Better
+- **Text you can read on any wallpaper.** Every name, tab and title in a dock turns dark or light for what's right behind it, and glides from one to the other. Before, the whole dock had one color.
+
 ## 1.3.0
 
 ### New

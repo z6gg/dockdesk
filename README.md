@@ -66,6 +66,7 @@ Everything changes while you move the slider, and there's a search for the setti
 
 There is more:
 
+- **Text you can always read.** Each name turns dark or light for the wallpaper behind it.
 - **Several docks**, with tabs, a name and groups of icons inside them.
 - **Minidock** turns a dock into one small button that opens when you click it: floating, extending from an edge of the screen, or as an island.
 - **Desktop Mode** leaves your icons on the desktop and only puts the ones you choose into a dock.
