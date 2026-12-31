@@ -360,6 +360,9 @@ pub struct Cfg {
     // the task manager is left open on the desktop: there or not, and where
     pub tasks_on: bool,
     pub tasks_at: Option<[i32; 4]>,
+    // a whole window, or a small one that opens into it: floating, or an island at an edge; and where those two are
+    pub tasks_mode: usize,
+    pub tasks_mini: [Option<[i32; 4]>; 2],
     pub tasks_was: Option<(i32, i32)>,
     #[serde(skip)]
     pub tasks_back: Option<(i32, i32)>,
@@ -434,6 +437,8 @@ impl Default for Cfg {
             own_tasks: true,
             tasks_on: false,
             tasks_at: None,
+            tasks_mode: 0,
+            tasks_mini: [None; 2],
             tasks_was: None,
             tasks_back: None,
             name_size: 14.0,
@@ -479,7 +484,8 @@ fn placed(v: &mut Value) {
 }
 
 // what undo leaves alone: what isn't about how things look or where they are
-const APART: [&str; 14] = ["spots", "auto", "updates", "key", "key_mod", "key_vk", "told", "seen", "own_tasks", "tasks_on", "tasks_at", "tasks_was", "tucked", "edge_at"];
+const APART: [&str; 15] =
+    ["spots", "auto", "updates", "key", "key_mod", "key_vk", "told", "seen", "own_tasks", "tasks_on", "tasks_at", "tasks_mini", "tasks_was", "tucked", "edge_at"];
 
 // a number no other dock has
 pub fn fresh() -> u64 {
@@ -703,6 +709,12 @@ impl Cfg {
     }
     pub fn calm_tasks(&self) -> Self {
         Self { plain: self.plain_tasks, ..self.clone() }
+    }
+    pub fn tasks_place(&self) -> Option<[i32; 4]> {
+        match self.tasks_mode {
+            0 => self.tasks_at,
+            m => self.tasks_mini[m.min(2) - 1],
+        }
     }
     // the corners of a window; with bigger ones its buttons would stick out
     pub fn bend(&self) -> f32 {

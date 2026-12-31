@@ -9,6 +9,7 @@ mod fall;
 mod gfx;
 mod keys;
 mod menu;
+mod morph;
 mod news;
 mod out;
 mod pick;
@@ -217,6 +218,10 @@ pub enum Cmd {
     Flag(Flag),
     Mode(usize),
     Mini(usize),
+    // how the task manager is: whole, floating or an island; and opens it from there
+    TaskMode(usize),
+    TaskOpen,
+    TaskClose,
     // the same for all the selected docks
     Many(Flag),
     ManyMini(usize),
@@ -384,6 +389,8 @@ thread_local! {
     static TYPING: Cell<bool> = const { Cell::new(false) };
     // the task manager can't be resized now
     pub static FIXED: Cell<bool> = const { Cell::new(false) };
+    // the task manager is small, and that small it can get
+    pub static TINY: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
     // set while the dock itself hides its window
     pub static LEAVING: Cell<bool> = const { Cell::new(false) };
     // things with a message loop of their own, run when nothing is borrowed
@@ -604,7 +611,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_NCACTIVATE if framed => return DefWindowProcW(h, m, w, LPARAM(-1)),
         WM_GETMINMAXINFO if framed && k != NEWS => {
             let s = GetDpiForWindow(h) as f32 / 96.0;
-            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (440.0 * s) as i32, y: (340.0 * s) as i32 };
+            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = {
+                let (x, y) = TINY.get().filter(|_| k == TASKS).unwrap_or((440.0, 340.0));
+                POINT { x: (x * s) as i32, y: (y * s) as i32 }
+            };
             return LRESULT(0);
         }
         // no bigger than the screen has room for
@@ -1575,8 +1585,9 @@ impl App {
             }
             TASKS => {
                 if e.m == WM_CLOSE {
-                    if let Some(t) = self.tasks.take() {
-                        cx.cfg.tasks_at = Some(t.at());
+                    if let Some(mut t) = self.tasks.take() {
+                        t.drop_morph();
+                        t.keep(cx);
                         cx.cfg.tasks_on = false;
                         cx.dirty = true;
                         let h = t.win.surf.h;
@@ -1606,6 +1617,7 @@ impl App {
                         let mut pid = 0;
                         unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
                         if pid != std::process::id() {
+                            t.want = false;
                             // the docks stay below it, as they were
                             t.win.sink();
                             self.docks.iter().for_each(|d| win::sink(d.surf.h));
@@ -1949,7 +1961,31 @@ impl App {
                 self.sets.as_mut().unwrap().win.show(true);
             }
             Cmd::Tasks if !cx.cfg.own_tasks => desk::sys_tasks(),
-            Cmd::Tasks => self.open_tasks(true),
+            Cmd::Tasks => {
+                if let Some(t) = &mut self.tasks {
+                    t.want = true;
+                }
+                self.open_tasks(true)
+            }
+            Cmd::TaskMode(m) => {
+                self.cx.cfg.tasks_mode = m;
+                self.cx.dirty = true;
+                self.live[3] = true;
+            }
+            Cmd::TaskClose => {
+                if let Some(t) = &self.tasks {
+                    unsafe {
+                        let _ = PostMessageW(Some(t.win.surf.h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+            Cmd::TaskOpen => {
+                if let Some(t) = &mut self.tasks {
+                    t.want = true;
+                    focus(t.win.surf.h);
+                }
+                self.live[3] = true;
+            }
             Cmd::Quit if self.quit => {}
             Cmd::Quit => {
                 self.docks.iter_mut().for_each(|d| d.show(false));

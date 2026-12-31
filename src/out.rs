@@ -61,7 +61,7 @@ impl Out {
         let c = cx.cfg.calm_tasks();
         // the colors are in the picture already
         let v = desk::screen();
-        let own = (!c.plain && cx.wall.is_some()).then(|| (c.bend(), (x - v.left) as f32, (y - v.top) as f32));
+        let own = (!c.plain && cx.wall.is_some()).then(|| (t.win.rad.unwrap_or(c.bend()), (x - v.left) as f32, (y - v.top) as f32));
         let look = if own.is_some() {
             c.dressed()
         } else {

@@ -79,6 +79,10 @@ pub struct Win {
     // for that many frames it comes without the blur, which is on the screen before the rest
     pub plain: u8,
     pub pic: Option<ID2D1Bitmap1>,
+    // without the bar at the top, with other corners, and not to be seen for now
+    pub bare: bool,
+    pub rad: Option<f32>,
+    pub veil: bool,
 }
 
 impl Win {
@@ -101,7 +105,7 @@ impl Win {
             st &= !(WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
             ex |= WS_EX_TOOLWINDOW;
             owner = crate::desk::progman();
-            if let Some(q) = cx.cfg.tasks_at {
+            if let Some(q) = cx.cfg.tasks_place() {
                 let b = RECT { left: q[0], top: q[1], right: q[0] + q[2], bottom: q[1] + 40 };
                 if !unsafe { MonitorFromRect(&b, MONITOR_DEFAULTTONULL) }.is_invalid() {
                     [x, y, w, h] = q;
@@ -135,6 +139,9 @@ impl Win {
             want: false,
             plain: 0,
             pic: None,
+            bare: false,
+            rad: None,
+            veil: false,
         })
     }
 
@@ -156,6 +163,13 @@ impl Win {
         unsafe {
             let _ = SetWindowPos(self.surf.h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
+    }
+    pub fn size(&mut self, g: &Gfx, a: [i32; 4]) {
+        let x = a[0] - if crate::quiet() { crate::AWAY } else { 0 };
+        unsafe {
+            let _ = SetWindowPos(self.surf.h, None, x, a[1], a[2], a[3], SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        self.surf.size(g, a[2] as u32, a[3] as u32);
     }
     // faded away after hide()
     pub fn gone(&self) -> bool {
@@ -234,7 +248,7 @@ impl Win {
     // Gives how light it is there, and the least there is of its own color
     fn under(&mut self, g: &Gfx, c: &Cfg, walls: &Walls) -> (f32, f32) {
         let (w, h) = (self.surf.w as f32 / self.s, self.surf.ht as f32 / self.s);
-        let rad = if unsafe { IsZoomed(self.surf.h).as_bool() } { 0.0 } else { c.bend() };
+        let rad = if unsafe { IsZoomed(self.surf.h).as_bool() } { 0.0 } else { self.rad.unwrap_or(c.bend()) };
         let min = if c.plain { least(c.mode) } else { 0.0 };
         let wall = walls.now.as_ref().filter(|_| !c.plain);
         self.corners(wall.is_some());
@@ -284,7 +298,7 @@ impl Win {
         self.plain = self.plain.saturating_sub(1);
         let (p, inking) = self.ink.pal(c, lum, min, dt);
         let fading = self.vis.step(dt, 18.0);
-        self.surf.fade(self.vis.x.clamp(0.0, 1.0));
+        self.surf.fade(if self.veil { 0.0 } else { self.vis.x.clamp(0.0, 1.0) });
         if self.vis.to == 0.0 && !fading {
             crate::LEAVING.set(true);
             unsafe {
@@ -296,7 +310,11 @@ impl Win {
         u.moving = inking || fading;
         let hwnd = self.surf.h;
         let (title, one, logo) = (self.title, self.one, self.logo.as_ref());
+        let bare = self.bare;
         self.surf.pen(g, || {
+            if bare {
+                return f(u, &p, r(0.0, 0.0, w, h));
+            }
             let big = unsafe { IsZoomed(hwnd).as_bool() };
             if let Some(i) = bar(u, g, &p, r(0.0, 0.0, w, h), title, logo, one, big) {
                 unsafe {

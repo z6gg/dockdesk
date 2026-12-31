@@ -3,6 +3,7 @@ use crate::desk::Msg;
 use crate::dock::{self, monitor};
 use crate::gfx::*;
 use crate::menu::Entry;
+use crate::morph::{End, Morph};
 use crate::procs::{self, Proc, Snap};
 use crate::ui::*;
 use crate::win::{Win, BAR};
@@ -17,6 +18,12 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 const ROW: f32 = 34.0;
 const HEAD: f32 = 58.0;
 const FOOT: f32 = 48.0;
+pub const STYLES: [&str; 3] = ["Window", "Floating", "Island"];
+const ISLE: usize = 2;
+// the small ones: as they come, and the least there is of them
+const SMALL: [(f32, f32); 2] = [(300.0, 252.0), (460.0, 60.0)];
+const LEAST: [(f32, f32); 2] = [(120.0, 100.0), (110.0, 46.0)];
+const LOW: f32 = 28.0;
 
 #[derive(Default, Clone)]
 struct Group {
@@ -61,6 +68,17 @@ pub struct Tasks {
     hand: Option<(f32, f32)>,
     // Windows has it, by one of its edges
     pub sizing: bool,
+    // how it is now, one of the styles, and whether a small one should be opened into the window
+    now: usize,
+    pub want: bool,
+    // on the way from one to the other, and where that goes
+    morph: Option<Morph>,
+    next: (usize, [i32; 4]),
+    // where the window opened, the small one goes along when it's moved
+    from: (i32, i32),
+    // where the mouse went down on the small one
+    press: Option<(i32, i32)>,
+    roll: f32,
 }
 
 impl Drop for Tasks {
@@ -82,7 +100,11 @@ fn amount(i: usize, v: f32) -> String {
 impl Tasks {
     pub fn new(cx: &Cx, tx: Sender<Msg>) -> Result<Self> {
         let on = Arc::new(AtomicBool::new(true));
-        let win = Win::new(cx, crate::TASKS, "Task Manager", 740.0, 580.0)?;
+        let now = cx.cfg.tasks_mode.min(ISLE);
+        let (w, h) = if now > 0 { SMALL[now - 1] } else { (740.0, 580.0) };
+        crate::TINY.set((now > 0).then(|| LEAST[now.max(1) - 1]));
+        let mut win = Win::new(cx, crate::TASKS, "Task Manager", w, h)?;
+        win.bare = now > 0;
         procs::watch(tx, on.clone(), win.surf.h.0 as isize);
         Ok(Self {
             win,
@@ -102,6 +124,13 @@ impl Tasks {
             last: None,
             hand: None,
             sizing: false,
+            now,
+            want: false,
+            morph: None,
+            next: (0, [0; 4]),
+            from: (0, 0),
+            press: None,
+            roll: 0.0,
         })
     }
 
@@ -168,6 +197,9 @@ impl Tasks {
     pub fn picture(&mut self, cx: &mut Cx) -> (Option<ID2D1Bitmap1>, Vec<f32>) {
         self.win.want = true;
         self.frame(cx, 0.0);
+        if self.now > 0 {
+            return (self.win.pic.take(), vec![]);
+        }
         let (top, end) = (BAR + HEAD + 1.0, self.win.surf.ht as f32 / self.win.s - FOOT);
         let n = self.lines().len();
         let rows = (0..=n).map(|i| top + 4.0 + i as f32 * ROW - self.sy).filter(|y| *y > top + 8.0 && *y < end - 8.0);
@@ -237,8 +269,8 @@ impl Tasks {
             let a = r(a.left as f32, a.top as f32, (a.right - a.left) as f32, (a.bottom - a.top) as f32);
             (x, y) = dock::align(a, cx.cfg.grid_n, cx.cfg.margin * s, x, y, w, h);
         }
-        if cx.cfg.edge_snap {
-            let (a, m) = (dock::work(on.0, on.1), cx.cfg.margin * s);
+        if cx.cfg.edge_snap || self.now == ISLE {
+            let (a, m) = (dock::work(on.0, on.1), if self.now == ISLE { 8.0 } else { cx.cfg.margin } * s);
             let a = r(a.left as f32, a.top as f32, (a.right - a.left) as f32, (a.bottom - a.top) as f32);
             (x, y, _) = dock::nearest(a, m, x, y, w, h);
         }
@@ -259,14 +291,159 @@ impl Tasks {
         }
         self.last = Some(to);
         let at = [to.0, to.1, at[2], at[3]];
-        if !mv && cx.cfg.tasks_at != Some(at) {
-            cx.cfg.tasks_at = Some(at);
-            cx.dirty = true;
+        if !mv {
+            self.store(cx, at);
         }
         mv
     }
 
+    fn store(&self, cx: &mut Cx, at: [i32; 4]) {
+        let to = if self.now > 0 { &mut cx.cfg.tasks_mini[self.now - 1] } else { &mut cx.cfg.tasks_at };
+        if to.replace(at) != Some(at) {
+            cx.dirty = true;
+        }
+    }
+    pub fn keep(&self, cx: &mut Cx) {
+        self.store(cx, self.at());
+    }
+
+    // --- from the small one to the window and back
+
+    fn round(&self, cx: &Cx, now: usize, h: i32) -> f32 {
+        if now == ISLE {
+            (h as f32 / self.win.s / 2.0).min(28.0)
+        } else {
+            cx.cfg.calm_tasks().bend()
+        }
+    }
+
+    // where it will be
+    fn spot(&self, cx: &Cx, to: usize) -> [i32; 4] {
+        let (c, s, a) = (&cx.cfg, self.win.s, self.at());
+        let (mx, my) = (a[0] + a[2] / 2, a[1] + a[3] / 2);
+        let z = dock::work(mx as f32, my as f32);
+        let far = (8.0 * s) as i32;
+        let fit = |x: i32, y: i32, w: i32, h: i32| [x.min(z.right - far - w).max(z.left + far), y.min(z.bottom - far - h).max(z.top + far), w, h];
+        if to == 0 {
+            if let Some(b) = c.tasks_at.filter(|_| c.tasks_mode == 0) {
+                return b;
+            }
+            let [_, _, w, h] = c.tasks_at.unwrap_or([0, 0, (740.0 * s) as i32, (580.0 * s) as i32]);
+            let (w, h) = (w.min(z.right - z.left - 2 * far), h.min(z.bottom - z.top - 2 * far));
+            // away from the nearest corner, or an island's edge
+            let one = |p: i32, len: i32, big: i32, lo: i32, hi: i32| {
+                if self.now == ISLE && len > a[2].min(a[3]) {
+                    p + (len - big) / 2
+                } else if p + len / 2 > (lo + hi) / 2 {
+                    p + len - big
+                } else {
+                    p
+                }
+            };
+            return fit(one(a[0], a[2], w, z.left, z.right), one(a[1], a[3], h, z.top, z.bottom), w, h);
+        }
+        let (w, h) = ((SMALL[to - 1].0 * s) as i32, (SMALL[to - 1].1 * s) as i32);
+        let b = match c.tasks_mini[to - 1] {
+            // from the window that came out of it
+            Some(b) if self.now == 0 && self.from != (0, 0) => fit(b[0] + a[0] - self.from.0, b[1] + a[1] - self.from.1, b[2], b[3]),
+            Some(b) => b,
+            _ => fit(mx - w / 2, my - h / 2, w, h),
+        };
+        if to != ISLE {
+            return b;
+        }
+        let area = r(z.left as f32, z.top as f32, (z.right - z.left) as f32, (z.bottom - z.top) as f32);
+        let (x, y, _) = dock::nearest(area, 8.0 * s, b[0] as f32, b[1] as f32, b[2] as f32, b[3] as f32);
+        [x.round() as i32, y.round() as i32, b[2], b[3]]
+    }
+
+    fn turn(&mut self, cx: &mut Cx, to: usize) {
+        let (a, b) = (self.at(), self.spot(cx, to));
+        if !cx.cfg.plain_tasks && cx.wall.is_some() {
+            let pic = self.picture(cx).0;
+            let from = End { at: a, rad: self.round(cx, self.now, a[3]), pic };
+            let into = End { at: b, rad: self.round(cx, to, b[3]), pic: None };
+            match Morph::new(cx, self.win.surf.h, self.win.s, from, into) {
+                Ok(m) => self.morph = Some(m),
+                Err(e) => crate::log(&format!("morph: {e}")),
+            }
+        }
+        self.next = (to, b);
+        if self.morph.is_none() {
+            self.shape(cx);
+        }
+    }
+    fn shape(&mut self, cx: &mut Cx) {
+        let (to, b) = self.next;
+        self.from = if to == 0 && self.now > 0 && cx.cfg.tasks_mode > 0 { (b[0], b[1]) } else { (0, 0) };
+        self.now = to;
+        crate::TINY.set((to > 0).then(|| LEAST[to.max(1) - 1]));
+        self.win.bare = to > 0;
+        self.win.rad = (to > 0).then(|| self.round(cx, to, b[3]));
+        self.win.size(&cx.g, b);
+        self.x.set(b[0] as f32);
+        self.y.set(b[1] as f32);
+        let at = self.at();
+        self.last = Some((at[0], at[1]));
+        (self.hand, self.press, self.roll) = (None, None, 0.0);
+        self.find.clear();
+        self.store(cx, b);
+    }
+    fn morphing(&mut self, cx: &mut Cx, dt: f32) -> bool {
+        let Some(mut m) = self.morph.take() else { return false };
+        if m.wait > 0 {
+            m.wait -= 1;
+            if m.wait == 1 {
+                self.win.veil = true;
+                self.win.surf.fade(0.0);
+            } else if m.wait == 0 {
+                self.shape(cx);
+                m.becomes(self.picture(cx).0);
+            }
+        } else if m.end == 0 {
+            if !m.step(&cx.g, &cx.cfg.calm_tasks(), cx.wall.as_ref(), dt) {
+                self.win.veil = false;
+                self.draw(cx, dt);
+                m.end = crate::STAY;
+            }
+        } else {
+            self.draw(cx, dt);
+            m.end -= 1;
+            if m.end == 0 {
+                m.close();
+                return true;
+            }
+        }
+        self.morph = Some(m);
+        true
+    }
+    pub fn drop_morph(&mut self) {
+        if let Some(m) = self.morph.take() {
+            self.win.veil = false;
+            m.close();
+        }
+    }
+
     pub fn frame(&mut self, cx: &mut Cx, dt: f32) -> bool {
+        if self.win.want {
+            return self.draw(cx, dt);
+        }
+        if self.morphing(cx, dt) {
+            return true;
+        }
+        let mode = cx.cfg.tasks_mode.min(ISLE);
+        let to = if self.want { 0 } else { mode };
+        if to != self.now && !self.sizing && !self.win.ui.down {
+            self.turn(cx, to);
+            return true;
+        }
+        self.draw(cx, dt)
+    }
+
+    fn draw(&mut self, cx: &mut Cx, dt: f32) -> bool {
+        if self.now > 0 {
+            return self.small(cx, dt);
+        }
         let going = !self.win.want && self.place(cx, dt);
         let mut grip = None;
         let g = cx.g.clone();
@@ -279,6 +456,7 @@ impl Tasks {
         let s = self.win.s;
         let mut out = vec![];
         let mut menu: Option<usize> = None;
+        let (mut blank, mut shrink) = (false, false);
         let walls = cx.lend();
         let mv = self.win.frame(&g, &c, &walls, dt, |u, p, a| {
             // fewer columns when it's narrow: the graphics card goes first, then the disk
@@ -343,6 +521,10 @@ impl Tasks {
                             if let Some(l) = at.map(|i| &lines[i]).filter(|l| !procs::core(&l.exe)) {
                                 out.push(Cmd::Kill(l.pids.clone()));
                             }
+                            continue;
+                        }
+                        0x1b => {
+                            shrink = true;
                             continue;
                         }
                         0x74 => continue,
@@ -453,15 +635,31 @@ impl Tasks {
             if u.hit && u.act == 0 && !u.over(field) && !u.over(rows) {
                 grip = Some((u.mx, u.my));
             }
+            blank = u.right && !u.over(field) && !u.over(rows);
         });
         cx.keep(walls);
         if grip.is_some() && !cx.cfg.locked {
             self.hand = grip;
         }
+        if shrink {
+            self.want = false;
+        }
         if let Some(i) = menu {
-            let l = &lines[i];
-            let e = Entry::new;
-            let mut m = vec![];
+            cx.menu = Some(self.about(&lines[i]));
+        } else if blank {
+            cx.menu = Some(self.styles(cx));
+        }
+        (self.sel, self.sort, self.down, self.find, self.scroll, self.open) = (sel, sort, down, find, scroll, open);
+        self.sy = seen;
+        cx.out.extend(out);
+        mv || going || self.hand.is_some()
+    }
+
+    // the menu of a row, and of any empty spot
+    fn about(&self, l: &Line) -> Vec<Entry> {
+        let e = Entry::new;
+        let mut m = vec![];
+        {
             if !procs::core(&l.exe) {
                 m.push(e("End Task", "\u{E711}", Cmd::Kill(l.pids.clone())).red());
                 let t = self.tree(&l.pids);
@@ -477,11 +675,169 @@ impl Tasks {
             }
             m.push(Entry::line());
             m.push(e("Settings", "\u{E713}", Cmd::Settings));
-            cx.menu = Some(m);
         }
-        (self.sel, self.sort, self.down, self.find, self.scroll, self.open) = (sel, sort, down, find, scroll, open);
-        self.sy = seen;
-        cx.out.extend(out);
-        mv || going || self.hand.is_some()
+        m
     }
+    fn styles(&self, cx: &Cx) -> Vec<Entry> {
+        let e = Entry::new;
+        let mut m = vec![];
+        if self.now > 0 {
+            m.push(e("Open", "\u{E740}", Cmd::TaskOpen));
+        }
+        m.push(e("Style", "\u{E80A}", Cmd::Nothing).kids(STYLES.iter().enumerate().map(|(i, t)| e(t, "", Cmd::TaskMode(i)).one(i == cx.cfg.tasks_mode)).collect()));
+        m.push(Entry::line());
+        m.push(e("Settings", "\u{E713}", Cmd::Settings));
+        m.push(e("Close", "\u{E711}", Cmd::TaskClose));
+        m
+    }
+
+    // the small one: what's going on now, and what needs the most of it
+    fn small(&mut self, cx: &mut Cx, dt: f32) -> bool {
+        let going = !self.win.want && self.place(cx, dt);
+        let at = self.at();
+        self.win.rad = Some(self.round(cx, self.now, at[3]));
+        let (g, c, s) = (cx.g.clone(), cx.cfg.calm_tasks(), self.win.s);
+        let lines: Vec<Line> = self.lines().into_iter().filter(|l| !l.kid).collect();
+        let (snap, got) = (&self.snap, self.got);
+        let (mut sel, mut sort, mut down, mut roll, mut press) = (self.sel.clone(), self.sort, self.down, self.roll, self.press);
+        let (mut menu, mut grip, mut open, mut blank) = (None, None, false, false);
+        let walls = cx.lend();
+        let mv = self.win.frame(&g, &c, &walls, dt, |u, p, a| {
+            let slim = a.w < 150.0;
+            let strip = !slim && a.h < 100.0;
+            let pad = if self.now == ISLE && strip { (a.h * 0.32).clamp(14.0, 24.0) } else { 14.0 };
+            let col = sort.max(0) as usize;
+            // as many of the four as there's room for
+            let n = if slim { (a.h - 12.0) / 46.0 } else { (a.w - 2.0 * pad) / 70.0 }.floor().clamp(1.0, 4.0) as usize;
+            // beside them on a long one: the app that needs the most
+            let one = strip && a.w - 2.0 * pad - n as f32 * 78.0 > 140.0;
+            let cw = if slim {
+                a.w - 2.0 * pad
+            } else if one {
+                78.0
+            } else {
+                (a.w - 2.0 * pad) / n as f32
+            };
+            let cell = |i: usize| {
+                if slim {
+                    let ch = (a.h - 12.0) / n as f32;
+                    r(pad, 6.0 + i as f32 * ch, cw, ch)
+                } else {
+                    r(pad + i as f32 * cw, if strip { 0.0 } else { 8.0 }, cw, if strip { a.h } else { 46.0 })
+                }
+            };
+            for i in 0..n {
+                let (b, key) = (cell(i), id("little") + i as u64 * 4);
+                let v = [snap.cpu, snap.mem, snap.disk, snap.gpu][i];
+                let v = if i == 2 { v } else { u.ease(key, v, 20.0) };
+                let t = if i == 2 { amount(2, v) } else { format!("{v:.0}%") };
+                let on = u.ease(key ^ 1, (!strip && !slim && col == i) as u8 as f32, 24.0);
+                let y = b.y + (b.h - 42.0) / 2.0;
+                g.text(if got { &t } else { "" }, r(b.x, y, b.w - 8.0, 20.0), 14.5, 600, p.text, Al::L);
+                g.text(["CPU", "Memory", "Disk", "GPU"][i], r(b.x, y + 19.0, b.w - 8.0, 14.0), 11.0, 400, mix4(p.sub, p.text, on), Al::L);
+                let len = b.w - 12.0;
+                let k = u.ease(key ^ 2, (v / 100.0).clamp(0.0, 1.0), 16.0);
+                g.fill(r(b.x, y + 36.0, len, 3.0), 1.5, p.field);
+                g.fill(r(b.x, y + 36.0, (len * k).max(3.0), 3.0), 1.5, if c.acc_on { p.acc } else { alpha(p.text, 0.75) });
+            }
+            // on the pixels, or they'd be blurred
+            let px = |v: f32| (v * s).round() / s;
+            let mut icon = |path: &str, x: f32, y: f32, o: f32| {
+                let k = r(px(x), px(y), 16.0, 16.0);
+                match if path.is_empty() { None } else { cx.icon(path, (16.0 * s).round() as u32) } {
+                    Some(b) => g.bmp(&b, k, o),
+                    _ => g.glyph("\u{E9F5}", k, 13.0, alpha(p.faint, o)),
+                }
+            };
+            let v = if slim || strip { r(0.0, a.h, a.w, 0.0) } else { r(0.0, 60.0, a.w, (a.h - 60.0 - 8.0).max(0.0)) };
+            if one {
+                if let Some(l) = lines.first() {
+                    let x = pad + n as f32 * cw + 6.0;
+                    let y = (a.h - 34.0) / 2.0;
+                    g.fill(r(x - 10.0, y + 2.0, 1.0, 30.0), 0.0, p.line);
+                    icon(&l.path, x + 4.0, (a.h - 16.0) / 2.0, 1.0);
+                    let w = a.w - pad - x - 28.0;
+                    g.text(&l.name, r(x + 28.0, y, w, 18.0), 12.5, 600, p.text, Al::L);
+                    g.text(&amount(col, l.n[col]), r(x + 28.0, y + 17.0, w, 16.0), 11.5, 400, p.sub, Al::L);
+                }
+            }
+            let tall = lines.len() as f32 * LOW;
+            if u.over(v) {
+                roll -= u.wheel * LOW * 2.0;
+            }
+            roll = roll.clamp(0.0, (tall - v.h).max(0.0));
+            let sy = u.ease(id("roll"), roll, 22.0);
+            let mut hit = None;
+            if v.h > LOW * 0.6 {
+                u.area = Some(v);
+                g.clip(v);
+                for (i, l) in lines.iter().enumerate() {
+                    let (key, to) = (id(&l.key) ^ 0x51a1, i as f32 * LOW);
+                    if to - sy < -LOW * 2.0 || to - sy > v.h + LOW * 2.0 {
+                        u.jump(key, to);
+                        continue;
+                    }
+                    let y = v.y + u.ease(key, to, 42.0) - sy;
+                    let b = r(8.0, y, a.w - 16.0, LOW);
+                    if u.over(b) && (u.hit || u.right) {
+                        sel = Some(l.key.clone());
+                        hit = Some(i);
+                    }
+                    let o = u.over(b) as u8 as f32;
+                    let o = u.ease(key ^ 1, o, 28.0);
+                    let on = u.ease(key ^ 2, (sel.as_ref() == Some(&l.key)) as u8 as f32, 24.0);
+                    g.fill(b, 7.0, alpha(p.hover, o * 0.8 * (1.0 - on)));
+                    g.fill(b, 7.0, alpha(p.sel, on));
+                    // the last one fades out where the list ends
+                    let o = ((v.bottom() - y) / LOW).clamp(0.0, 1.0);
+                    icon(&l.path, b.x + 7.0, y + 6.0, o);
+                    let t = amount(col, l.n[col]);
+                    let tw = g.width(&t, 12.0, 400) + 2.0;
+                    g.text(&l.name, r(b.x + 31.0, y, b.w - 31.0 - tw - 18.0, LOW), 12.5, 400, alpha(p.text, o), Al::L);
+                    g.text(&t, r(b.right() - tw - 8.0, y, tw, LOW), 12.0, 400, alpha(p.sub, o), Al::R);
+                }
+                g.unclip();
+                u.area = None;
+            }
+            // any other spot moves it, and a click there opens it
+            let m = crate::mouse();
+            if u.hit && hit.is_none() {
+                grip = Some((u.mx, u.my));
+                press = Some((m.x, m.y));
+            }
+            if let Some(q) = press.filter(|_| u.rel) {
+                press = None;
+                if ((m.x - q.0) as f32).hypot((m.y - q.1) as f32) < 5.0 * s {
+                    match (0..n).find(|i| !strip && !slim && cell(*i).has(u.mx, u.my)) {
+                        Some(i) => (sort, down, roll) = (i as i32, true, 0.0),
+                        _ => open = true,
+                    }
+                }
+            }
+            open |= u.dbl && hit.is_some();
+            if u.right {
+                menu = hit;
+                blank = hit.is_none();
+            }
+        });
+        cx.keep(walls);
+        if grip.is_some() && !cx.cfg.locked {
+            self.hand = grip;
+        }
+        if let Some(i) = menu {
+            let mut m = self.about(&lines[i]);
+            m.insert(0, Entry::line());
+            m.insert(0, Entry::new("Open", "\u{E740}", Cmd::TaskOpen));
+            cx.menu = Some(m);
+        } else if blank {
+            cx.menu = Some(self.styles(cx));
+        }
+        (self.sel, self.sort, self.down, self.roll, self.press) = (sel, sort, down, roll, press);
+        self.want |= open;
+        mv || going || self.hand.is_some() || open
+    }
+}
+
+fn mix4(a: C, b: C, k: f32) -> C {
+    [0, 1, 2, 3].map(|i| a[i] + (b[i] - a[i]) * k)
 }

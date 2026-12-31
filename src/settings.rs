@@ -797,6 +797,9 @@ impl Settings {
                         let mut sys = !c.own_tasks;
                         k.toggle("Windows Task Manager", "Opens the one Windows uses on this PC, instead of the one built in here", &mut sys);
                         c.own_tasks = !sys;
+                        if c.own_tasks {
+                            k.choose("Task Manager Style", &crate::tasks::STYLES, &mut c.tasks_mode);
+                        }
                         if k.button("Task Manager", "", "Open") {
                             out.push(Cmd::Tasks);
                         }
