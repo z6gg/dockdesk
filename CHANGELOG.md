@@ -10,6 +10,9 @@
 ### Better
 - **Quicker typing.** The caret blinks a bit faster, and letters appear and go almost at once.
 
+### Fixed
+- **No more CPU use in the background.** A message from Windows or another program could keep one processor core busy until you touched DockDesk again.
+
 ## 1.2.0
 
 ### New

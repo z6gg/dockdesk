@@ -133,7 +133,7 @@ impl Out {
         // when one row goes after the other
         let gap = 0.24 / n as f32;
         // its shape, its corners, how much of it is there, and how much of what's in it
-        let (mut q, mut rad, mut v, mut op, mut off, end) = (a, 8.0, 1.0, 1.0, (0.0, 0.0), [0.78, 0.26, 0.5, 0.5, 0.52, 0.52][self.kind]);
+        let (mut q, mut rad, mut v, mut op, mut off, end) = (a, 8.0, 1.0, 1.0, (0.0, 0.0), [0.78, 0.26, 0.5, 0.5, 0.58, 0.58][self.kind]);
         match self.kind {
             0 => {
                 // everything in it goes, it draws together into a round piece, and that slides off
@@ -154,7 +154,7 @@ impl Out {
                 q = r(a.x + (a.w - w) / 2.0, a.y, w, a.h);
                 (op, v) = (1.0 - soft(t / 0.2), 1.0 - soft((t - 0.32) / 0.18));
             }
-            4 | 5 => v = 1.0 - soft((t - 0.32) / 0.2),
+            4 | 5 => v = 1.0 - soft((t - 0.38) / 0.2),
             _ => v = 1.0 - soft(t / 0.26),
         }
         let s = self.s;
@@ -172,7 +172,8 @@ impl Out {
                 for (i, y) in all.windows(2).enumerate() {
                     let up = self.kind == 5;
                     let turn = if up { i } else { n - 1 - i };
-                    let z = soft((t - turn as f32 * gap) / 0.18);
+                    // not before the picture on top is nearly gone, or everything is there twice
+                    let z = soft((t - 0.06 - turn as f32 * gap) / 0.18);
                     let to = r(a.x, a.y + y[0] / s, a.w, (y[1] - y[0]) / s);
                     let (mx, my) = to.mid();
                     if up {

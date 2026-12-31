@@ -1964,6 +1964,9 @@ fn start() -> Result<()> {
                 }
             } else if Q.with(|q| q.borrow().is_empty()) {
                 let _ = WaitMessage();
+            } else {
+                // what other programs send goes straight into the queue, without a message to dispatch up there
+                pump();
             }
         }
     }

@@ -52,5 +52,7 @@ foreach ($t in 1, 2) {
 Get-Content "$env:APPDATA\DockDesk\log.txt" -ErrorAction Ignore | Set-Content film/log.txt
 Start-Sleep 1
 $rec.StandardInput.Write('q'); $rec.WaitForExit()
+# every frame that's different from the one before, side by side
+foreach ($c in $clips) { ffmpeg -v error -y -ss ([Math]::Max(0, $c[1])) -t ($c[2] + 1) -i film/raw.mkv -vf "mpdecimate=hi=512:lo=192:frac=0.002,scale=480:-1,tile=6x12" -fps_mode vfr -frames:v 1 -q:v 4 "film/$($c[0]).jpg" }
 foreach ($c in $clips) { ffmpeg -v error -y -ss ([Math]::Max(0, $c[1])) -t ($c[2] + 2) -i film/raw.mkv -c:v libx264 -preset slow -crf 12 -pix_fmt yuv444p "film/$($c[0]).mp4" }
 Remove-Item film/raw.mkv -ErrorAction Ignore
