@@ -88,35 +88,11 @@ pub struct Back {
     pub w: u32,
     pub h: u32,
     pub lum: f32,
-    // how light it is in each part of it, GRID wide and high
-    pub grid: Vec<f32>,
     pub sharp: ID2D1Bitmap1,
     soft: ID3D11ShaderResourceView,
     half: ID2D1Bitmap1,
     soft_bmp: ID2D1Bitmap1,
     done: Cell<f32>,
-}
-
-pub const GRID: (usize, usize) = (96, 54);
-
-impl Back {
-    // how light the part under a rectangle is, in pixels
-    pub fn lum_in(&self, a: R) -> f32 {
-        if self.grid.is_empty() {
-            return self.lum;
-        }
-        let (kx, ky) = (GRID.0 as f32 / self.w as f32, GRID.1 as f32 / self.h as f32);
-        let at = |v: f32, n: usize| (v.max(0.0) as usize).min(n - 1);
-        let (x0, x1, y0, y1) = (at(a.x * kx, GRID.0), at(a.right() * kx, GRID.0), at(a.y * ky, GRID.1), at(a.bottom() * ky, GRID.1));
-        let (mut t, mut n) = (0.0, 0.0);
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                t += self.grid[y * GRID.0 + x];
-                n += 1.0;
-            }
-        }
-        t / n
-    }
 }
 
 pub struct Gfx {
@@ -373,7 +349,7 @@ impl Gfx {
         let (_, half) = self.tex(w / 2, h / 2)?;
         let (soft, soft_bmp) = self.tex(w / 2, h / 2)?;
         self.on(&sharp, || paint(self));
-        Ok(Back { w, h, lum: 0.3, grid: vec![], sharp, soft, half, soft_bmp, done: Cell::new(-1.0) })
+        Ok(Back { w, h, lum: 0.3, sharp, soft, half, soft_bmp, done: Cell::new(-1.0) })
     }
 
     fn on(&self, b: &ID2D1Bitmap1, f: impl FnOnce()) {

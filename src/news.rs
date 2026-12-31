@@ -247,7 +247,9 @@ impl News {
             w.put(self.spot.0 - at[2] / 2, self.spot.1 - at[3] / 2);
         }
         let (g, sheet) = (cx.g.clone(), &mut self.sheet);
-        w.frame(&g, &cx.cfg.calm(), 0.016, |u, p, a| sheet.draw(u, &g, p, a));
+        let walls = cx.lend();
+        w.frame(&g, &cx.cfg.calm(), &walls, 0.016, |u, p, a| sheet.draw(u, &g, p, a));
+        cx.keep(walls);
         w.show(false);
         self.win = Some(w);
         Ok(())
@@ -317,7 +319,9 @@ impl News {
                 }
             }
             let (g, sheet) = (cx.g.clone(), &mut self.sheet);
-            mv |= w.frame(&g, &cx.cfg.calm(), dt, |u, p, a| sheet.draw(u, &g, p, a));
+            let walls = cx.lend();
+            mv |= w.frame(&g, &cx.cfg.calm(), &walls, dt, |u, p, a| sheet.draw(u, &g, p, a));
+            cx.keep(walls);
             if w.gone() {
                 self.drop_win();
                 self.fly.set(0.0);
@@ -363,7 +367,7 @@ impl News {
             let a = r(q[0], q[1] + if self.rise { (1.0 - k) * 14.0 } else { 0.0 }, q[2], q[3]);
             // nothing shows through, that would only be the settings' own text
             g.even.set(1.0);
-            g.glass(f, a, 8.0, c.mode, c.look(), 1.0, None, k, 0.45);
+            g.glass(f, a, c.bend(), c.mode, c.look(), 1.0, None, k, 0.45);
             g.even.set(0.0);
             let (p, inking) = self.ink.pal(c, 0.2, 1.0, dt);
             let (v, sheet, logo) = (&mut self.ui, &mut self.sheet, self.logo.1.as_ref());

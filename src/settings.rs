@@ -321,7 +321,8 @@ impl Settings {
         let (upd, logo) = (cx.up.clone(), self.logo.clone());
         let mut out = vec![];
         let mut ch = false;
-        let mv = self.win.frame_with(&g, &look.calm(), dt, news.as_deref_mut(), |u, p, a| {
+        let walls = cx.lend();
+        let mv = self.win.frame_with(&g, &look.calm(), &walls, dt, news.as_deref_mut(), |u, p, a| {
             // pages on the left; only their icons when there's little room
             let slim = u.ease(id("slim"), (a.w < 600.0) as u8 as f32, 18.0);
             let sw = mix(192.0, 56.0, slim);
@@ -553,12 +554,9 @@ impl Settings {
                             }
                         }
                         if k.on("Colors") {
-                            let t = "The settings, menus and popups get plain colors instead of the dock's";
+                            let t = "Less shows through the settings, menus and popups. Off, they look just like the dock";
                             k.toggle("Easy To Read Settings", t, &mut c.plain);
                             k.toggle("Easy To Read Task Manager", "The same for the task manager", &mut c.plain_tasks);
-                            if c.plain || c.plain_tasks {
-                                k.choose("Their Colors", &["Like Windows", "Dark", "Light"], &mut c.plain_as);
-                            }
                             k.toggle("Use A Secondary Color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
                             if c.acc_on {
                                 k.toggle("Follow The Windows Accent Color", "", &mut c.acc_win);
@@ -769,6 +767,7 @@ impl Settings {
                 g.fill(r(a.right() - 8.0, v.y + (v.h - 6.0 - h) * (sy / most).clamp(0.0, 1.0), 3.0, h), 2.0, alpha(p.faint, o));
             }
         });
+        cx.keep(walls);
         (self.page, self.turn, self.scroll, self.tall, self.wheel, self.hint) = (page, turn, scroll, tall, wheel, hint);
         (self.find, self.name, self.dock) = (find, name, dock);
         (self.tab, self.swap) = (tab, swap);

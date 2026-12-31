@@ -33,9 +33,6 @@ pub struct Look {
     // for the name of an icon: light only at the corners
     #[serde(skip)]
     pub small: bool,
-    // made for reading: the paler texts are stronger
-    #[serde(skip)]
-    pub clear: bool,
 }
 
 impl Default for Look {
@@ -65,7 +62,6 @@ pub fn look(mode: usize) -> Look {
         angle: 45.0,
         roam: true,
         small: false,
-        clear: false,
     };
     match mode {
         ACRYLIC => Look { opacity: 0.6, blur: 40.0, sat: 1.35, line: true, ..l },
@@ -278,10 +274,9 @@ pub struct Cfg {
     pub acc_win: bool,
     pub acc: u32,
 
-    // the settings, menus and popups, and the task manager, in plain colors instead of the dock's: 0 as Windows is, 1 dark, 2 light
+    // less shows through the settings, menus and popups, and through the task manager, than through the docks
     pub plain: bool,
     pub plain_tasks: bool,
-    pub plain_as: usize,
 
     pub key: String,
     pub key_mod: u32,
@@ -347,7 +342,6 @@ impl Default for Cfg {
             acc: 0x4c8dff,
             plain: false,
             plain_tasks: false,
-            plain_as: 0,
             key: String::new(),
             key_mod: 0,
             key_vk: 0,
@@ -565,22 +559,20 @@ impl Cfg {
         }
         k
     }
-    // what everything but the docks wears: the same as they do, or something plain that's easy to read
+    // what everything but the docks wears; plain tells if it has to be easy to read, else it's all like the docks
     pub fn calm(&self) -> Self {
-        self.eased(self.plain)
+        self.clone()
     }
     pub fn calm_tasks(&self) -> Self {
-        self.eased(self.plain_tasks)
+        Self { plain: self.plain_tasks, ..self.clone() }
     }
-    fn eased(&self, on: bool) -> Self {
-        let mut c = self.clone();
-        if on {
-            let light = if c.plain_as == 0 { crate::desk::light() } else { c.plain_as == 2 };
-            let (color, line_c) = if light { (0xf7f7f9, 0x000000) } else { (0x1f1f23, 0xffffff) };
-            (c.mode, c.radius) = (SOLID, 10.0);
-            c.looks[SOLID] = Look { color, line_c, opacity: 1.0, border: 0.16, line: true, line_own: true, clear: true, ..look(SOLID) };
+    // the corners of a window; with bigger ones its buttons would stick out
+    pub fn bend(&self) -> f32 {
+        if self.plain {
+            8.0
+        } else {
+            self.radius.min(32.0)
         }
-        c
     }
     pub fn look(&self) -> &Look {
         &self.looks[self.mode]

@@ -2,7 +2,6 @@
 use crate::anim::*;
 use crate::cfg::*;
 use crate::gfx::*;
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
@@ -27,7 +26,7 @@ pub fn shine(c: &Cfg, behind: f32, min: f32) -> f32 {
     mix((behind * k.bright).min(1.0), lum(k.color), k.opacity.max(min))
 }
 
-// text goes dark over something light and the other way around, gliding between the two
+// all text is dark or all of it light, by how light the wallpaper is as a whole, so it's the same wherever a dock is. It glides between the two
 #[derive(Default)]
 pub struct Ink {
     k: Sp,
@@ -37,8 +36,7 @@ pub struct Ink {
 impl Ink {
     pub fn pal(&mut self, c: &Cfg, behind: f32, min: f32, dt: f32) -> (Pal, bool) {
         let l = shine(c, behind, min);
-        // not back and forth around the middle
-        self.k.to = (l > if self.k.to > 0.5 { 0.48 } else { 0.53 }) as u8 as f32;
+        self.k.to = (l > 0.5) as u8 as f32;
         if !self.on {
             self.on = true;
             self.k.set(self.k.to);
@@ -66,44 +64,6 @@ impl Ink {
             }
         };
         (p, mv)
-    }
-}
-
-// each text on its own, for a dock that's over something light and something dark at once
-#[derive(Default)]
-pub struct Tones {
-    all: RefCell<HashMap<u64, Sp>>,
-    // what the whole dock has
-    main: Cell<f32>,
-    dt: Cell<f32>,
-    moving: Cell<bool>,
-}
-
-impl Tones {
-    pub fn start(&self, ink: &Ink, dt: f32) {
-        self.main.set(ink.k.to);
-        self.dt.set(dt);
-        self.moving.set(false);
-    }
-    pub fn moving(&self) -> bool {
-        self.moving.get()
-    }
-    // how dark the text is, 0 to 1, over something this light
-    pub fn at(&self, key: u64, l: f32) -> f32 {
-        let mut all = self.all.borrow_mut();
-        let new = !all.contains_key(&key);
-        let k = all.entry(key).or_default();
-        // like the others unless that's hard to read, so it doesn't get patchy; and not back and forth
-        let edge = if self.main.get() > 0.5 { 0.45 } else { 0.57 };
-        let edge = if new { edge } else { edge + if k.to > 0.5 { -0.02 } else { 0.02 } };
-        k.to = (l > edge) as u8 as f32;
-        if new {
-            k.set(k.to);
-        }
-        if k.step(self.dt.get(), 14.0) {
-            self.moving.set(true);
-        }
-        k.x.clamp(0.0, 1.0)
     }
 }
 
@@ -136,18 +96,16 @@ fn one(c: &Cfg, l: f32, light: bool) -> Pal {
     } else {
         (hex(ink, 0.92), if light { hex(0xffffff, 1.0) } else { hex(0x141417, 1.0) })
     };
-    let clear = c.look().clear;
-    let k = |a: f32, b: f32| if clear { b } else { a };
     Pal {
         text: hex(ink, 1.0),
-        sub: hex(ink, k(0.66, 0.82)),
-        faint: hex(ink, k(0.42, 0.62)),
-        line: v(k(0.09, 0.13)),
-        hover: v(k(0.08, 0.1)),
-        sel: if c.acc_on { alpha(acc, 0.28) } else { v(k(0.14, 0.17)) },
+        sub: hex(ink, 0.66),
+        faint: hex(ink, 0.42),
+        line: v(0.09),
+        hover: v(0.08),
+        sel: if c.acc_on { alpha(acc, 0.28) } else { v(0.14) },
         acc,
         on_acc,
-        field: v(k(0.07, 0.1)),
+        field: v(0.07),
         red: if light { hex(0xc42b1c, 1.0) } else { hex(0xff6b61, 1.0) },
     }
 }

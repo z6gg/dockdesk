@@ -27,6 +27,8 @@ pub struct Out {
     small: f32,
     mode: usize,
     look: Look,
+    // it had the docks' glass: the corners, and where this window is on the wallpaper
+    own: Option<(f32, f32, f32)>,
     t: f32,
     // the real one stays under it until this is on the screen for sure
     was: Option<Tasks>,
@@ -58,7 +60,13 @@ impl Out {
         let shot = desk::shot(&cx.g, at[0], at[1], at[2], at[3])?;
         let c = cx.cfg.calm_tasks();
         // the colors are in the picture already
-        let look = Look { opacity: 0.0, blur: 120.0, sat: 1.0, bright: 1.0, tint: 0.0, frost: 0.0, refract: 0.0, disp: 0.0, roam: false, ..c.look().clone() };
+        let v = desk::screen();
+        let own = (!c.plain && cx.wall.is_some()).then(|| (c.bend(), (x - v.left) as f32, (y - v.top) as f32));
+        let look = if own.is_some() {
+            c.dressed()
+        } else {
+            Look { opacity: 0.0, blur: 120.0, sat: 1.0, bright: 1.0, tint: 0.0, frost: 0.0, refract: 0.0, disp: 0.0, roam: false, ..c.look().clone() }
+        };
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
         let hwnd = crate::window(crate::OUT, WS_POPUP, ex, x, y, w, h, None)?;
         let d = |a: i32, b: i32, w: i32, h: i32| r((a - x) as f32 / s, (b - y) as f32 / s, w as f32 / s, h as f32 / s);
@@ -74,11 +82,12 @@ impl Out {
             small: c.icon + c.gap,
             mode: c.mode,
             look,
+            own,
             t: 0.0,
             was: None,
             wait: crate::STAY,
         };
-        o.draw(&cx.g);
+        o.draw(&cx.g, cx.wall.as_ref());
         unsafe {
             // or Windows plays its own on top
             let on = 1i32;
@@ -98,7 +107,7 @@ impl Out {
     }
 
     // false once there's nothing left of it
-    pub fn frame(&mut self, g: &Gfx, dt: f32) -> bool {
+    pub fn frame(&mut self, g: &Gfx, wall: Option<&Back>, dt: f32) -> bool {
         if self.wait > 0 {
             self.wait -= 1;
             if self.wait == 0 {
@@ -109,7 +118,7 @@ impl Out {
             return true;
         }
         self.t += dt;
-        self.draw(g)
+        self.draw(g, wall)
     }
 
     // out over the nearest edge, for something this big
@@ -124,7 +133,7 @@ impl Out {
         }
     }
 
-    fn draw(&mut self, g: &Gfx) -> bool {
+    fn draw(&mut self, g: &Gfx, wall: Option<&Back>) -> bool {
         if self.surf.begin(g, self.s).is_err() {
             return false;
         }
@@ -133,7 +142,8 @@ impl Out {
         // when one row goes after the other
         let gap = 0.24 / n as f32;
         // its shape, its corners, how much of it is there, and how much of what's in it
-        let (mut q, mut rad, mut v, mut op, mut off, end) = (a, 8.0, 1.0, 1.0, (0.0, 0.0), [0.78, 0.26, 0.5, 0.5, 0.58, 0.58][self.kind]);
+        let bend = self.own.map_or(8.0, |o| o.0);
+        let (mut q, mut rad, mut v, mut op, mut off, end) = (a, bend, 1.0, 1.0, (0.0, 0.0), [0.78, 0.26, 0.5, 0.5, 0.58, 0.58][self.kind]);
         match self.kind {
             0 => {
                 // everything in it goes, it draws together into a round piece, and that slides off
@@ -142,7 +152,7 @@ impl Out {
                 let (go, z) = (self.away(k, k), fall((t - 0.36) / 0.42));
                 off = (go.0 * z, go.1 * z);
                 q = r(a.x + (a.w - w) / 2.0 + off.0, a.y + (a.h - h) / 2.0 + off.1, w, h);
-                (rad, op) = (mix(8.0, k / 2.0, m), 1.0 - soft(t / 0.18));
+                (rad, op) = (mix(bend, k / 2.0, m), 1.0 - soft(t / 0.18));
             }
             2 => {
                 let (go, z) = (self.away(a.w, a.h), fall(t / 0.5));
@@ -158,10 +168,16 @@ impl Out {
             _ => v = 1.0 - soft(t / 0.26),
         }
         let s = self.s;
-        let back = Some((&self.shot, -(a.x + off.0) * s, -(a.y + off.1) * s));
-        g.even.set(1.0);
-        g.glass(&self.surf, q, rad, self.mode, &self.look, 0.0, back, 1.0, 0.35);
-        g.even.set(0.0);
+        let own = self.own.and_then(|o| Some((wall?, o.1, o.2)));
+        if own.is_some() {
+            // it had no shadow
+            g.glass(&self.surf, q, rad, self.mode, &self.look, 0.0, own, 1.0, 0.35 * soft(t / 0.15));
+        } else {
+            let back = Some((&self.shot, -(a.x + off.0) * s, -(a.y + off.1) * s));
+            g.even.set(1.0);
+            g.glass(&self.surf, q, rad, self.mode, &self.look, 0.0, back, 1.0, 0.35);
+            g.even.set(0.0);
+        }
         self.surf.pen(g, || {
             let Some(b) = &self.pic else { return };
             let (whole, to) = (r(0.0, 0.0, a.w * s, a.h * s), r(a.x + off.0, a.y + off.1, a.w, a.h));
@@ -188,7 +204,9 @@ impl Out {
                 g.xf0();
             }
             // it begins as exactly what was there
-            g.part(&self.shot.sharp, whole, to, 1.0 - soft(t / 0.09));
+            if own.is_none() {
+                g.part(&self.shot.sharp, whole, to, 1.0 - soft(t / 0.09));
+            }
             g.unclip();
         });
         self.surf.fade(v);

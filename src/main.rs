@@ -165,6 +165,13 @@ pub enum Cmd {
     Kill(Vec<u32>),
 }
 
+// the wallpaper, the one before it, and how far the new one is there
+pub struct Walls {
+    pub now: Option<Back>,
+    pub was: Option<Back>,
+    pub t: f32,
+}
+
 // what every window gets to work with
 pub struct Cx {
     pub cfg: Cfg,
@@ -188,6 +195,13 @@ pub struct Cx {
 }
 
 impl Cx {
+    // for a window that needs all the rest while it's drawn; keep() brings them back
+    pub fn lend(&mut self) -> Walls {
+        Walls { now: self.wall.take(), was: self.wall_was.take(), t: self.wall_t }
+    }
+    pub fn keep(&mut self, w: Walls) {
+        (self.wall, self.wall_was) = (w.now, w.was);
+    }
     // the picture there is, also when a better sized one is still on its way
     pub fn icon(&mut self, key: &str, px: u32) -> Option<ID2D1Bitmap1> {
         let have = self.pics.get(key);
@@ -502,7 +516,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             frame();
             return LRESULT(0);
         }
-        WM_SIZE if framed => {
+        WM_SIZE | WM_MOVE if framed => {
             push();
             pump();
             frame();
@@ -1646,7 +1660,8 @@ impl App {
         let mut was = std::mem::take(&mut self.live);
         if cx.wall_t < 1.0 {
             cx.wall_t = (cx.wall_t + dt * 5.0).min(1.0);
-            self.live[0] = true;
+            self.live = [true; 7];
+            was = [true; 7];
             if cx.wall_t >= 1.0 {
                 cx.wall_was = None;
             }
@@ -1732,7 +1747,7 @@ impl App {
         if was[6] {
             if let Some(o) = &mut self.out {
                 self.live[6] = true;
-                if !o.frame(&cx.g, dt) {
+                if !o.frame(&cx.g, cx.wall.as_ref(), dt) {
                     o.end();
                     self.out = None;
                 }

@@ -4,7 +4,7 @@ use crate::cfg::*;
 use crate::gfx::*;
 use crate::news::News;
 use crate::ui::*;
-use crate::Cx;
+use crate::{Cx, Walls};
 use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -71,6 +71,8 @@ pub struct Win {
     ink: Ink,
     track: bool,
     one: bool,
+    // its corners are cut by us and not by Windows
+    own: bool,
     vis: Sp,
     // the next frame is only for a picture of it, without the background
     pub want: bool,
@@ -128,6 +130,7 @@ impl Win {
             ink: Ink::default(),
             track: false,
             one,
+            own: false,
             vis: Sp { x: 0.0, v: 0.0, to: 1.0 },
             want: false,
             plain: 0,
@@ -215,12 +218,55 @@ impl Win {
         }
     }
 
+    // Windows only knows small corners, and its shadow would have the same
+    fn corners(&mut self, own: bool) {
+        if std::mem::replace(&mut self.own, own) == own {
+            return;
+        }
+        let round = if own { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
+        let m = MARGINS { cyTopHeight: !own as i32, ..Default::default() };
+        unsafe {
+            let _ = DwmSetWindowAttribute(self.surf.h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
+            let _ = DwmExtendFrameIntoClientArea(self.surf.h, &m);
+        }
+    }
+    // the same glass as the docks, over the same wallpaper; or what's easy to read, over whatever is behind it. How light it is there, and the least of its own color
+    fn under(&mut self, g: &Gfx, c: &Cfg, walls: &Walls) -> (f32, f32) {
+        let (w, h) = (self.surf.w as f32 / self.s, self.surf.ht as f32 / self.s);
+        let rad = if unsafe { IsZoomed(self.surf.h).as_bool() } { 0.0 } else { c.bend() };
+        let min = if c.plain { least(c.mode) } else { 0.0 };
+        let wall = walls.now.as_ref().filter(|_| !c.plain);
+        self.corners(wall.is_some());
+        self.surf.live(self.plain == 0 && wall.is_none() && live_blur(c.mode, c.look()));
+        let a = r(0.0, 0.0, w, h);
+        let Some(b) = wall else {
+            if !self.want {
+                // Windows rounds the corners itself, the glass is under all of them
+                g.even.set(2.0);
+                g.glass(&self.surf, a, rad.min(8.0), c.mode, c.look(), min, None, 1.0, 0.0);
+                g.even.set(0.0);
+            }
+            return (0.2, min);
+        };
+        let (at, v) = (self.at(), crate::desk::screen());
+        let (x, y) = ((at[0] + if crate::quiet() { crate::AWAY } else { 0 } - v.left) as f32, (at[1] - v.top) as f32);
+        if !self.want {
+            let k = c.dressed();
+            let was = walls.was.as_ref().filter(|_| walls.t < 1.0);
+            if let Some(o) = was {
+                g.glass(&self.surf, a, rad, c.mode, &k, min, Some((o, x, y)), 1.0, 0.0);
+            }
+            g.glass(&self.surf, a, rad, c.mode, &k, min, Some((b, x, y)), if was.is_some() { walls.t } else { 1.0 }, 0.0);
+        }
+        (b.lum, min)
+    }
+
     // f draws below the bar; true while something moves
-    pub fn frame(&mut self, g: &Gfx, c: &Cfg, dt: f32, f: impl FnOnce(&mut Ui, &Pal, R)) -> bool {
-        self.frame_with(g, c, dt, None, f)
+    pub fn frame(&mut self, g: &Gfx, c: &Cfg, walls: &Walls, dt: f32, f: impl FnOnce(&mut Ui, &Pal, R)) -> bool {
+        self.frame_with(g, c, walls, dt, None, f)
     }
     // the same with a popup in it, which has the mouse and the keys for itself
-    pub fn frame_with(&mut self, g: &Gfx, c: &Cfg, dt: f32, mut news: Option<&mut News>, f: impl FnOnce(&mut Ui, &Pal, R)) -> bool {
+    pub fn frame_with(&mut self, g: &Gfx, c: &Cfg, walls: &Walls, dt: f32, mut news: Option<&mut News>, f: impl FnOnce(&mut Ui, &Pal, R)) -> bool {
         if self.surf.begin(g, self.s).is_err() {
             return false;
         }
@@ -231,17 +277,9 @@ impl Win {
         let u = &mut self.ui;
         (u.dt, u.moving, u.hand, u.ibeam) = (dt, false, false, false);
         let (w, h) = (self.surf.w as f32 / self.s, self.surf.ht as f32 / self.s);
-        let k = c.look();
-        self.surf.live(self.plain == 0 && live_blur(c.mode, k));
+        let (lum, min) = self.under(g, c, walls);
         self.plain = self.plain.saturating_sub(1);
-        // Windows rounds the corners itself, the glass is under all of them
-        let min = least(c.mode);
-        if !self.want {
-            g.even.set(2.0);
-            g.glass(&self.surf, r(0.0, 0.0, w, h), if unsafe { IsZoomed(self.surf.h).as_bool() } { 0.0 } else { 8.0 }, c.mode, k, min, None, 1.0, 0.0);
-            g.even.set(0.0);
-        }
-        let (p, inking) = self.ink.pal(c, 0.2, min, dt);
+        let (p, inking) = self.ink.pal(c, lum, min, dt);
         let fading = self.vis.step(dt, 18.0);
         self.surf.fade(self.vis.x.clamp(0.0, 1.0));
         if self.vis.to == 0.0 && !fading {

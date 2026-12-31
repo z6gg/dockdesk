@@ -66,13 +66,13 @@ Everything changes while you move the slider, and there's a search for the setti
 
 There is more:
 
-- **Text you can always read.** Each name turns dark or light for the wallpaper behind it.
+- **Text that fits your wallpaper.** It's dark on a light one and light on a dark one.
 - **Several docks**, with tabs, a name and groups of icons inside them.
 - **Minidock** turns a dock into one small button that opens when you click it: floating, extending from an edge of the screen, or as an island.
 - **Desktop Mode** leaves your icons on the desktop and only puts the ones you choose into a dock.
 - **A small task manager** that stays on the desktop, or the one from Windows if you prefer it.
 - **Six ways to appear** when Windows starts, and the task manager closes the same way.
-- **Easy to read** if you want it: plain dark or light colors for the settings, menus and popups, for the task manager, or for both.
+- **Easy to read** if you want it: less shows through the settings, menus and popups, the task manager, or all of them. Without it they look just like the dock.
 - **A shortcut** of your choice for the settings, from anywhere.
 - **Light on your PC.** One small program without a browser inside, see [the numbers](#light-on-your-pc).
 

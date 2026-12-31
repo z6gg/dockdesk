@@ -232,7 +232,8 @@ pub struct Dock {
     low: bool,
     ink: Ink,
     // the same for each text in it, for an open group and for the tooltip
-    tones: Tones,
+    // the same for a name without a background, only the wallpaper is behind it
+    sun: Sp,
     group_ink: Ink,
     tip_ink: Ink,
     pub on: bool,
@@ -374,7 +375,7 @@ impl Dock {
             peek_t: 0.0,
             low: false,
             ink: Ink::default(),
-            tones: Tones::default(),
+            sun: Sp::at(cx.wall.as_ref().is_some_and(|w| w.lum > 0.5) as u8 as f32),
             group_ink: Ink::default(),
             tip_ink: Ink::default(),
             on: true,
@@ -2950,22 +2951,9 @@ impl Dock {
             let renaming = matches!(&self.edit, Some((What::Item(e), _)) if e == k);
             if !renaming {
                 let q = r(x - w / 2.0, iy + n / 2.0 + 3.0, w, LABEL);
-                // in an open group it's over that, and in the hand over anything
-                let own = lifted || self.open.is_some() && cx.cfg.d.home(k).is_some();
-                let ink = if own { p.text } else { self.toned(cx, id(k), q, p.text) };
-                g.text(&it.name, q, 12.0, 400, alpha(ink, a * ((t - 0.5) / 0.5).clamp(0.0, 1.0).powi(2)), Al::M);
+                g.text(&it.name, q, 12.0, 400, alpha(p.text, a * ((t - 0.5) / 0.5).clamp(0.0, 1.0).powi(2)), Al::M);
             }
         }
-    }
-
-    // a text's color for what's behind it there
-    fn toned(&self, cx: &Cx, key: u64, a: R, c: C) -> C {
-        tone(self.tones.at(key, shine(&cx.cfg, self.behind(cx, a.grow(6.0)), 0.0)), c)
-    }
-    // how light the wallpaper is there
-    fn behind(&self, cx: &Cx, a: R) -> f32 {
-        let s = self.s;
-        cx.wall.as_ref().map_or(0.2, |w| w.lum_in(r(a.x * s, a.y * s, a.w * s, a.h * s)))
     }
 
     // true while its text is still changing color
@@ -2978,13 +2966,15 @@ impl Dock {
         let v = self.vis.x.clamp(0.0, 1.0);
         let c = cx.cfg.clone();
         let d = self.rect();
-        let lum = self.behind(cx, self.aimed());
+        let lum = cx.wall.as_ref().map_or(0.2, |w| w.lum);
         let (p, mut inking) = self.ink.pal(&c, lum, 0.0, dt);
-        self.tones.start(&self.ink, dt);
+        self.sun.to = (lum > 0.5) as u8 as f32;
+        inking |= self.sun.step(dt, 16.0);
         let look = Look { line: c.line(), ..c.dressed() };
         // what comes up over the dock can be plainer than the dock
         let easy = c.calm();
-        let calm = if c.plain { easy.dressed() } else { look.clone() };
+        let calm = look.clone();
+        let thick = if c.plain || cx.wall.is_none() { 0.7 } else { 0.0 };
         // a new wallpaper fades in over the one before it
         let glass = |cx: &Cx, surf: &Surf, (mode, look): (usize, &Look), a: R, rad: f32, min: f32, fade: f32, shadow: f32, bump: Option<(R, f32, f32)>| {
             let new = cx.wall.as_ref().map(|w| (w, 0.0, 0.0));
@@ -3033,7 +3023,7 @@ impl Dock {
         g.cut.set(None);
         // without a background only the wallpaper is behind the name
         let bare = c.name_back != FULL && c.name_back != BUMP;
-        let sun = if bare && self.title.x > 0.01 { self.tones.at(id("name"), self.behind(cx, self.title_box(cx))) } else { 0.0 };
+        let sun = if bare && self.title.x > 0.01 { self.sun.x.clamp(0.0, 1.0) } else { 0.0 };
 
         let mut edit = self.edit.take();
         let body = self.body(cx);
@@ -3131,7 +3121,7 @@ impl Dock {
             if self.title.x > 0.01 {
                 let k = self.title.x.min(1.0) * v;
                 let q = self.title_spot(cx);
-                let ink = if bare { tone(sun, p.text) } else { self.toned(cx, id("name in it"), q, p.text) };
+                let ink = if bare { tone(sun, p.text) } else { p.text };
                 let p = Pal { text: ink, ..p };
                 let q = r(q.x, q.mid().1 - self.cap(cx) / 2.0, q.w, self.cap(cx));
                 match &mut edit {
@@ -3159,7 +3149,7 @@ impl Dock {
                     // how much of the pill is over this tab decides the colour of its text
                     let on = ((q.right().min(pill.right()) - q.x.max(pill.x)) / q.w.max(1.0)).clamp(0.0, 1.0) * (1.0 - ((pill.y - q.y).abs() / CHIP).min(1.0));
                     g.fill(q, 9.0, alpha(p.hover, self.chips[i].hov.x * k * (1.0 - on)));
-                    let ink = self.toned(cx, id("tab").wrapping_add(i as u64), q, p.text);
+                    let ink = p.text;
                     let to = if c.acc_on { p.on_acc } else { ink };
                     let t = [0, 1, 2, 3].map(|j| mix(if j < 3 { ink[j] } else { p.sub[3] }, to[j], on));
                     let e = r(q.x + 8.0, q.y, q.w - 16.0, q.h);
@@ -3177,10 +3167,9 @@ impl Dock {
             if self.foot.x > 0.3 {
                 let k = (self.foot.x / self.foot_h).clamp(0.0, 1.0).powi(2) * v;
                 let q = self.find_box(cx);
-                let dark = self.tones.at(id("find"), shine(&c, self.behind(cx, q), 0.0));
                 g.fill(q, 9.0, alpha(p.sel, k));
-                g.glyph("\u{E721}", r(q.x + 4.0, q.y, 26.0, q.h), 12.0, alpha(tone(dark, p.sub), k));
-                let ink = tone(dark, p.text);
+                g.glyph("\u{E721}", r(q.x + 4.0, q.y, 26.0, q.h), 12.0, alpha(p.sub, k));
+                let ink = p.text;
                 let t = r(q.x + 34.0, q.y, q.w - 44.0, q.h);
                 match &mut edit {
                     Some((What::Find, e)) => e.draw(&g, t, Al::L, &Pal { text: alpha(ink, k), ..p }, dt),
@@ -3206,9 +3195,8 @@ impl Dock {
             let (tx, ty) = self.its.get(&key).map_or(full.mid(), |i| (org.0 + i.x.x, org.1 + i.y.x - if c.labels() { LABEL / 2.0 } else { 0.0 }));
             let cur = r(mix(tx - n / 2.0, full.x, t), mix(ty - n / 2.0, full.y, t), mix(n, full.w, t), mix(n, full.h, t));
             let shown = (t * 5.0).min(1.0) * v;
-            glass(cx, surf, (easy.mode, &calm), cur, mix(n * 0.24, easy.radius.clamp(12.0, 22.0), t), 0.7, shown, c.shadow.max(0.3) * t, None);
-            let l = self.behind(cx, full);
-            let (p, mv) = self.group_ink.pal(&easy, l, 0.7, dt);
+            glass(cx, surf, (easy.mode, &calm), cur, mix(n * 0.24, easy.radius.clamp(12.0, 22.0), t), thick, shown, c.shadow.max(0.3) * t, None);
+            let (p, mv) = self.group_ink.pal(&easy, lum, thick, dt);
             inking |= mv;
             surf.pen(&g, || {
                 let q = r(cur.x + 14.0, cur.y + 4.0, cur.w - 28.0, NAME);
@@ -3245,9 +3233,8 @@ impl Dock {
             let q = self.tip_box();
             // it's too small for all that glass does
             let tip = Look { small: true, refract: calm.refract.min(8.0), depth: calm.depth.min(8.0), disp: 0.0, ..calm.clone() };
-            glass(cx, surf, (easy.mode, &tip), q, 10.0, 0.7, a, 0.22, None);
-            let l = self.behind(cx, q);
-            let (p, mv) = self.tip_ink.pal(&easy, l, 0.7, dt);
+            glass(cx, surf, (easy.mode, &tip), q, 10.0, thick, a, 0.22, None);
+            let (p, mv) = self.tip_ink.pal(&easy, lum, thick, dt);
             inking |= mv;
             surf.pen(&g, || match &mut edit {
                 Some((What::Item(_), e)) => e.draw(&g, r(q.x + 11.0, q.y, q.w - 22.0, q.h), Al::M, &p, dt),
@@ -3287,7 +3274,7 @@ impl Dock {
         if a <= 0.01 {
             self.tip_ink = Ink::default();
         }
-        inking || self.tones.moving()
+        inking
     }
 
     // which icon is at a point of the screen, for things dragged in from elsewhere

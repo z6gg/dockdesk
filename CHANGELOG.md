@@ -6,6 +6,8 @@
 - **Put the name anywhere.** Settings > Dock > Name has a slider for its position now, and the name and its background follow it live. All the way at a side, its background and the dock share one straight edge.
 
 ### Better
+- **Windows look like the dock.** The settings, the task manager, menus and popups have the dock's own glass and corners now. Easy To Read brings back the old look, where less shows through.
+- **One color for all text.** It's black or white for the wallpaper as a whole, and stays the same wherever you move a dock.
 - **Each dock has its own menu.** Name, tabs, icon names, outline and lock in a dock's right-click menu only change that dock. In the settings they change all of them.
 - **Screen Edges Only remembers.** Turn it off within half an hour and everything you didn't move meanwhile goes back to where it was.
 

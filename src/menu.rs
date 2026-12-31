@@ -412,10 +412,14 @@ impl Menu {
         let c = &cx.cfg.calm();
         let o = self.open.x.clamp(0.0, 1.0);
         // readable over anything
-        let min = if c.mode == crate::cfg::GLASS { 0.62 } else { 0.7 };
+        let min = match c.mode {
+            _ if !c.plain => 0.0,
+            crate::cfg::GLASS => 0.62,
+            _ => 0.7,
+        };
         let mut k = c.dressed();
         k.blur = k.blur.max(16.0);
-        let (p, m) = self.ink.pal(c, self.back.as_ref().map_or(0.2, |b| b.lum), min, dt);
+        let (p, m) = self.ink.pal(c, cx.wall.as_ref().or(self.back.as_ref()).map_or(0.2, |b| b.lum), min, dt);
         mv |= m;
         let rad = c.radius.min(14.0);
         let ir = (rad - PAD + 1.0).max(5.0);

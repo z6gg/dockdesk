@@ -1,5 +1,5 @@
 // the desktop itself: Explorer's icons, the wallpaper, what's on it and what can be done with it
-use crate::gfx::{Back, Gfx, GRID};
+use crate::gfx::{Back, Gfx};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::time::Duration;
@@ -45,10 +45,6 @@ pub fn accent() -> u32 {
 }
 
 // apps are light in Windows' own settings
-pub fn light() -> bool {
-    reg_num(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme") == Some(1)
-}
-
 // what starts with Windows is another copy, or this one where it was before
 pub fn strayed() -> bool {
     reg_str(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", "DockDesk").is_some_and(|t| t != format!("\"{}\"", exe().display()))
@@ -224,6 +220,9 @@ fn avg(px: &[u8]) -> f32 {
 }
 
 // everything it takes to draw it, read on another thread
+// how many spots of the wallpaper are looked at, to know how light it is
+const GRID: (usize, usize) = (96, 54);
+
 pub struct Wall {
     pub sig: String,
     v: RECT,
@@ -231,7 +230,6 @@ pub struct Wall {
     // a screen, the picture on it and where that goes
     all: Vec<(RECT, Pic, [f32; 4])>,
     lum: f32,
-    grid: Vec<f32>,
 }
 
 // nothing when it's still the one from before, or not there yet
@@ -314,7 +312,7 @@ pub fn wall_load(was: &str) -> Result<Wall> {
             }
         }
         let lum = grid.iter().sum::<f32>() / grid.len() as f32;
-        Ok(Wall { sig, v, bg, all, lum, grid })
+        Ok(Wall { sig, v, bg, all, lum })
     }
 }
 
@@ -333,7 +331,7 @@ pub fn wall_make(g: &Gfx, w: Wall) -> Result<Back> {
             g.d2.PopAxisAlignedClip();
         }
     })?;
-    (b.lum, b.grid) = (w.lum, w.grid);
+    b.lum = w.lum;
     Ok(b)
 }
 

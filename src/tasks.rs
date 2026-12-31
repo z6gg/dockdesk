@@ -269,7 +269,8 @@ impl Tasks {
         let s = self.win.s;
         let mut out = vec![];
         let mut menu: Option<usize> = None;
-        let mv = self.win.frame(&g, &c, dt, |u, p, a| {
+        let walls = cx.lend();
+        let mv = self.win.frame(&g, &c, &walls, dt, |u, p, a| {
             // fewer columns when it's narrow: the graphics card goes first, then the disk
             let cols: &[usize] = if a.w > 620.0 {
                 &[0, 1, 2, 3]
@@ -443,6 +444,7 @@ impl Tasks {
                 grip = Some((u.mx, u.my));
             }
         });
+        cx.keep(walls);
         if grip.is_some() && !cx.cfg.locked {
             self.hand = grip;
         }

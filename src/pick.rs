@@ -47,7 +47,8 @@ impl Pick {
         let mut out = vec![];
         let mut close = false;
         let s = self.win.s;
-        let mv = self.win.frame(&g, &look, dt, |u, p, a| {
+        let walls = cx.lend();
+        let mv = self.win.frame(&g, &look, &walls, dt, |u, p, a| {
             let mut enter = false;
             u.keys.retain(|k| {
                 match k {
@@ -253,6 +254,7 @@ impl Pick {
                 g.fill(r(a.right() - 8.0, v.y + (v.h - 6.0 - h) * (sy / most).clamp(0.0, 1.0), 3.0, h), 2.0, alpha(p.faint, o));
             }
         });
+        cx.keep(walls);
         (self.find, self.scroll, self.at, self.page, self.turn) = (find, scroll, at, page, turn);
         if close {
             cx.out.push(Cmd::PickDone);
