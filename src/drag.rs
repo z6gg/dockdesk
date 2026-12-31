@@ -7,6 +7,7 @@ use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx, IDataObject};
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 // what's being dragged out of the docks, each with the window of its dock
 thread_local!(static MINE: RefCell<Vec<(String, isize)>> = const { RefCell::new(vec![]) });
@@ -233,7 +234,10 @@ pub fn out(h: HWND, l: Vec<(String, isize)>, files: Vec<String>, desktop: bool) 
         let Ok(d) = data(&files) else { return };
         MINE.set(l.clone());
         let src: Option<IDropSource> = desktop.then(|| Src.into());
+        // the docks go on moving meanwhile
+        SetTimer(Some(h), crate::T_MODAL, 10, None);
         let _ = SHDoDragDrop(Some(h), &d, src.as_ref(), DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+        let _ = KillTimer(Some(h), crate::T_MODAL);
         MINE.set(vec![]);
         if let Some(p) = BACK.take() {
             crate::with(h, |cx, _| cx.out.push(crate::Cmd::Back(l, p.x, p.y)));

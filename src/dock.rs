@@ -3602,6 +3602,7 @@ impl Dock {
             if t < 1.0 {
                 g.xf(side, shift.1 + if back == BUMP { up * (1.0 - late) } else { 0.0 }, 1.0, 0.0, 0.0);
             }
+            let whole = v;
             let v = v * late;
             if self.title.x > 0.01 {
                 let k = self.title.x.min(1.0) * v;
@@ -3666,7 +3667,7 @@ impl Dock {
 
             if self.count.x > 0.01 && late > 0.01 {
                 let (a, b, _) = self.tally(cx);
-                let (k, o) = (self.count.x.clamp(0.0, 1.0) * v * late, self.outside.x.clamp(0.0, 1.0));
+                let (k, o) = (self.count.x.clamp(0.0, 1.0) * v, self.outside.x.clamp(0.0, 1.0));
                 g.text(&self.said, a, 11.5, 600, alpha(p.sub, k * (1.0 - o)), Al::M);
                 // only the wallpaper is behind it there
                 let sun = self.sun.x.clamp(0.0, 1.0);
@@ -3676,7 +3677,7 @@ impl Dock {
             if self.mark.x > 0.01 {
                 // around the name too
                 let a = if t < 0.5 { self.button() } else { bump.map_or(cur, |b| cur.join(&b.0)) };
-                let (k, c) = (self.mark.x.clamp(0.0, 1.0) * v, hex(desk::accent(), 1.0));
+                let (k, c) = (self.mark.x.clamp(0.0, 1.0) * whole, hex(desk::accent(), 1.0));
                 let a = a.grow(5.0 + (1.0 - k) * 4.0);
                 g.fill(a, round + 5.0, alpha(c, 0.14 * k));
                 g.stroke(a, round + 5.0, alpha(c, 0.95 * k), 2.0);
