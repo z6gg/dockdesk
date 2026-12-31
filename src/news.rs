@@ -319,8 +319,9 @@ impl News {
             if w.gone() {
                 self.drop_win();
                 self.fly.set(0.0);
-                mv = true;
             }
+            // landed isn't done yet, the one in the settings has to take over
+            mv |= home.is_some();
         }
         cx.out.append(&mut self.sheet.out);
         mv

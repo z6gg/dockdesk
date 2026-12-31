@@ -73,7 +73,19 @@ There is more:
 - **Six ways to appear** when Windows starts, and the task manager closes the same way.
 - **Easy to read** if you want it: plain dark or light colors for every window, menu and popup, whatever the docks look like.
 - **A shortcut** of your choice for the settings, from anywhere.
-- **Light on your PC.** It's one small program without a browser inside, and it sleeps while nothing on it moves.
+- **Light on your PC.** One small program without a browser inside, see [the numbers](#light-on-your-pc).
+
+## Light on your PC
+
+| | |
+|---|---|
+| **Size** | 1.7 MB, a single file. The setup is 3.1 MB |
+| **Processor** | 0% while nothing on it moves. It sleeps until you touch it |
+| **Memory** | about 5 MB of its own and 13 MB in all, on a Windows 11 PC with the docks on the desktop |
+| **Graphics card** | 0% while nothing on it moves |
+| **Internet** | one look for an update a day, and you can turn that off |
+
+The memory is after some time in the background. Right after the start, or with the settings open, it's more.
 
 ## Download
 
