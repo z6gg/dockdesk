@@ -68,6 +68,8 @@ const WM_WALLP: u32 = WM_APP + 6;
 pub const WM_VEIL: u32 = WM_APP + 7;
 pub const WM_TYPE: u32 = WM_APP + 8;
 pub const WM_COMBO: u32 = WM_APP + 9;
+// a click somewhere, while a minidock is open
+pub const WM_AWAY: u32 = WM_APP + 10;
 
 const T_START: usize = 1;
 const T_WALL: usize = 2;
@@ -92,6 +94,8 @@ pub enum Flag {
     Fit,
     Lock,
     Desk,
+    Mini,
+    MiniHover,
 }
 
 #[derive(Clone, PartialEq)]
@@ -147,6 +151,7 @@ pub enum Cmd {
     Wear(usize),
     Flag(Flag),
     Mode(usize),
+    Mini(usize),
     Open(String, bool),
     Reveal(String),
     Copy(String),
@@ -173,6 +178,8 @@ pub struct Cx {
     pub up: Up,
     pub out: Vec<Cmd>,
     pub menu: Option<Vec<Entry>>,
+    // a menu is open
+    pub busy: bool,
     pub dirty: bool,
 }
 
@@ -1110,6 +1117,15 @@ impl App {
                 self.wallpaper();
             }
             WM_WALLP => self.wallpaper(),
+            WM_AWAY => {
+                let p = POINT { x: e.w as i32, y: e.l as i32 };
+                if !ours(p) {
+                    for i in 0..self.docks.len() {
+                        self.cx.cfg.turn(i);
+                        self.docks[i].aside(&mut self.cx, p);
+                    }
+                }
+            }
             WM_VEIL => {
                 let p = unsafe { Box::from_raw(e.w as *mut desk::Pic) };
                 self.cover(*p, e.l != 0);
@@ -1554,6 +1570,8 @@ impl App {
                     Flag::Labels => &mut cx.cfg.labels,
                     Flag::Lock => &mut cx.cfg.locked,
                     Flag::Desk => &mut cx.cfg.desk,
+                    Flag::Mini => &mut cx.cfg.d.mini,
+                    Flag::MiniHover => &mut cx.cfg.mini_hover,
                 };
                 *v = !*v;
                 cx.cfg.same();
@@ -1563,6 +1581,10 @@ impl App {
                 cx.cfg.mode = m;
                 cx.dirty = true;
                 self.live = [true; 6];
+            }
+            Cmd::Mini(m) => {
+                cx.cfg.d.mini_mode = m;
+                self.run(Cmd::Changed);
             }
             Cmd::Open(k, admin) => desk::open(k, admin),
             Cmd::Reveal(k) => desk::reveal(k),
@@ -1596,6 +1618,7 @@ impl App {
                 cx.wall_was = None;
             }
         }
+        cx.busy = self.menu.is_some();
         let (mut typing, mut seeking) = (false, false);
         for (i, d) in self.docks.iter_mut().enumerate() {
             if was[0] || d.on {
@@ -1611,6 +1634,7 @@ impl App {
         }
         TYPING.set(typing);
         keys::state(seeking, typing);
+        keys::away(self.docks.iter().any(|d| d.spread()));
         let mut veiled = false;
         if let Some(v) = &mut self.veil {
             v.t += dt.min(0.02);
@@ -1639,6 +1663,7 @@ impl App {
                     }
                     self.menu = None;
                     keys::menu(None);
+                    self.live[0] = true;
                 }
             }
         }
@@ -1672,6 +1697,16 @@ impl App {
         let on = veiled || self.live.iter().any(|l| *l) || self.docks.iter().any(|d| d.on);
         self.last = on.then_some(now);
         on
+    }
+}
+
+// one of our windows is there, and not a dock
+fn ours(p: POINT) -> bool {
+    unsafe {
+        let h = WindowFromPoint(p);
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        pid == std::process::id() && !matches!(GetWindowLongPtrW(h, GWLP_USERDATA), DOCK | VEIL)
     }
 }
 
@@ -1812,6 +1847,7 @@ fn start() -> Result<()> {
         up: Up::default(),
         out: vec![],
         menu: None,
+        busy: false,
         dirty: false,
     };
     let mut docks = vec![];

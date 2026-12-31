@@ -19,6 +19,8 @@ static THREAD: AtomicU32 = AtomicU32::new(0);
 static BORN: AtomicBool = AtomicBool::new(false);
 // the menu that's open; any click beside it closes it, whether or not Windows moves the focus
 static MENU: AtomicIsize = AtomicIsize::new(0);
+// a minidock is open, a click beside it closes it
+static AWAY: AtomicBool = AtomicBool::new(false);
 
 // the shortcut to look for, held keys << 16 | key, as RegisterHotKey has them; the Windows key on its own is 0x5b
 static WANT: AtomicU32 = AtomicU32::new(0);
@@ -55,6 +57,12 @@ pub fn record(h: Option<HWND>) {
 pub fn menu(h: Option<HWND>) {
     if !crate::quiet() {
         MENU.store(h.map_or(0, |h| h.0 as isize), Relaxed);
+        nudge();
+    }
+}
+
+pub fn away(on: bool) {
+    if !crate::quiet() && AWAY.swap(on, Relaxed) != on {
         nudge();
     }
 }
@@ -110,7 +118,7 @@ fn nudge() {
             } else if let Some(h) = hook.take_if(|_| !on) {
                 let _ = UnhookWindowsHookEx(h);
             }
-            let on = MENU.load(Relaxed) != 0;
+            let on = MENU.load(Relaxed) != 0 || AWAY.load(Relaxed);
             if on && clicks.is_none() {
                 clicks = SetWindowsHookExW(WH_MOUSE_LL, Some(click), None, 0).ok();
             } else if let Some(h) = clicks.take_if(|_| !on) {
@@ -125,9 +133,12 @@ fn nudge() {
 
 unsafe extern "system" fn click(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let m = MENU.load(Relaxed);
-    if code >= 0 && m != 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+    if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
         let at = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
-        if WindowFromPoint(at).0 as isize != m {
+        if AWAY.load(Relaxed) {
+            crate::post(crate::WM_AWAY, at.x as usize, at.y as isize);
+        }
+        if m != 0 && WindowFromPoint(at).0 as isize != m {
             post_to(HWND(m as _), WM_CLOSE, 0);
         }
     }

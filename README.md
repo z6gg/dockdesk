@@ -67,6 +67,7 @@ Everything changes while you move the slider, and there's a search for the setti
 There is more:
 
 - **Several docks**, with tabs, a name and groups of icons inside them.
+- **Minidock** turns a dock into one small button that opens when you click it: floating, extending from an edge of the screen, or as an island.
 - **Desktop Mode** leaves your icons on the desktop and only puts the ones you choose into a dock.
 - **A small task manager** that stays on the desktop, or the one from Windows if you prefer it.
 - **Six ways to appear** when Windows starts.
@@ -93,6 +94,7 @@ Neither needs administrator rights. DockDesk is made for Windows 11 and also sta
 | Resize it | Pull an edge or a corner |
 | Open something | Click it. Double click can be set instead |
 | Search | Point at the dock and type |
+| Make it one small button | Right-click an empty spot and choose **Turn Into Minidock** |
 | Rename, add docks and tabs, change the style | Right-click an empty spot |
 | Do something with a file | Right-click its icon |
 | Move an icon to another dock | Drag it there |

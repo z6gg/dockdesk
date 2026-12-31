@@ -55,6 +55,11 @@ impl R {
         let (x, y) = (self.x.min(o.x), self.y.min(o.y));
         r(x, y, self.right().max(o.right()) - x, self.bottom().max(o.bottom()) - y)
     }
+    // on the way from this one to another
+    pub fn blend(&self, o: &R, t: f32) -> R {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        r(m(self.x, o.x), m(self.y, o.y), m(self.w, o.w), m(self.h, o.h))
+    }
     fn d2(&self) -> D2D_RECT_F {
         D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h }
     }
@@ -134,6 +139,8 @@ pub struct Gfx {
     base: RefCell<HashMap<(u32, u16, bool), (f32, f32)>>,
     wide: RefCell<HashMap<(String, u32, u16), f32>>,
     s: Cell<f32>,
+    // glass isn't drawn outside of this
+    pub cut: Cell<Option<R>>,
     _q: Option<DispatcherQueueController>,
 }
 
@@ -272,6 +279,7 @@ impl Gfx {
                 base: Default::default(),
                 wide: Default::default(),
                 s: Cell::new(1.0),
+                cut: Cell::new(None),
                 dev,
                 dc,
                 fac,
@@ -475,6 +483,10 @@ impl Gfx {
         ];
         let e = if bump.is_some() { a.join(&t) } else { a };
         let e = e.grow(if shadow > 0.0 { SHADOW } else { 2.0 });
+        let e = self.cut.get().map_or(e, |c| {
+            let (x, y) = (e.x.max(c.x), e.y.max(c.y));
+            r(x, y, (e.right().min(c.right()) - x).max(0.0), (e.bottom().min(c.bottom()) - y).max(0.0))
+        });
         unsafe {
             let dc = &self.dc;
             dc.UpdateSubresource(&self.cb, 0, None, p.as_ptr() as _, 0, 0);

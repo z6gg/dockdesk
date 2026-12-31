@@ -1,7 +1,7 @@
 use crate::anim::mix;
 use crate::cfg::*;
 use crate::desk;
-use crate::dock::INTROS;
+use crate::dock::{INTROS, MINIS, MINI_MAX, MINI_MIN};
 use crate::gfx::*;
 use crate::ui::*;
 use crate::update::{self, St};
@@ -404,7 +404,7 @@ impl Settings {
                     0 => {
                         let many = c.docks.len() > 1;
                         if k.on("General") {
-                            if let Some(b) = k.row("Docks", "The settings are the same for all of them") {
+                            if let Some(b) = k.row("Docks", "Most settings are the same for all of them") {
                                 let (hit, x) = k.push("docks", b, b.right(), "New Dock");
                                 if hit {
                                     out.push(Cmd::NewDock);
@@ -423,6 +423,13 @@ impl Settings {
                         }
                         if k.on("General") {
                             k.toggle("Desktop Mode", "Icons stay on the desktop, and only the ones you drag into a dock are in it", &mut c.desk);
+                            k.toggle("Minidock", "This dock is one small button. A click opens it, a click anywhere else closes it", &mut c.d.mini);
+                            if c.d.mini {
+                                k.choose("Minidock Style", &MINIS, &mut c.d.mini_mode);
+                                let def = c.icon.clamp(MINI_MIN, MINI_MAX);
+                                k.slide("Minidock Size", &mut c.d.mini_size, MINI_MIN, MINI_MAX, def, 2.0, px);
+                                k.toggle("Open Minidocks When Pointing At Them", "And close them when the mouse leaves", &mut c.mini_hover);
+                            }
                         }
                         if k.on("Name") {
                             k.toggle("Show The Name", "Double click it on the dock to change it", &mut c.d.title_on);

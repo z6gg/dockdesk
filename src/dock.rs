@@ -24,6 +24,19 @@ const EDGE: f32 = 10.0;
 const FULL: usize = 0;
 const BUMP: usize = 2;
 
+// how a minidock sits: anywhere, out of a strip at an edge of the screen, or as an island near one
+const FLOAT: usize = 0;
+const EXT: usize = 1;
+const ISLE: usize = 2;
+pub const MINIS: [&str; 3] = ["Floating", "Extension", "Island"];
+pub const MINI_MIN: f32 = 28.0;
+pub const MINI_MAX: f32 = 128.0;
+// how far it's open runs up to this instead of 1, so it comes to rest without a last little jump
+const WIDE: f32 = 1000.0;
+// the strip an extension comes out of: how thick, and how much longer than the button on each side
+const STRIP: f32 = 7.0;
+const BRIM: f32 = 26.0;
+
 #[derive(Default)]
 struct It {
     name: String,
@@ -63,6 +76,9 @@ pub enum Hit {
     Kid(String),
     Name,
     Panel,
+    // the button of a minidock, and its edges
+    Mini,
+    Rim(u8),
 }
 
 enum Grab {
@@ -71,6 +87,16 @@ enum Grab {
     Size { edge: u8, from: R, mx: f32, my: f32 },
     Item { key: String, ox: f32, oy: f32, sx: f32, sy: f32, live: bool },
     Chip { i: usize, ox: f32, sx: f32, live: bool },
+    Tile { ox: f32, oy: f32, sx: f32, sy: f32, live: bool },
+    Grow { edge: u8, size: f32, at: (f32, f32), sx: f32, sy: f32 },
+}
+
+// where the button of a minidock belongs, the edge that's nearest, and the screen around it
+#[derive(Clone, Copy, Default)]
+struct Nook {
+    q: R,
+    edge: usize,
+    a: R,
 }
 
 #[derive(Clone, PartialEq)]
@@ -207,6 +233,21 @@ pub struct Dock {
     pub on: bool,
     pub drop: Option<String>,
     pub ready: bool,
+    // something is being dragged over it
+    pub lured: bool,
+    // the minidock: how far it's open, its button, how much that is a pill or has a strip, and what the mouse does with it
+    mini: bool,
+    wide: Sp,
+    tile: [Sp; 4],
+    nook: Nook,
+    pill: Sp,
+    brim: Sp,
+    glow: Sp,
+    push: Sp,
+    // since it was opened, until it opens or closes by itself, and of its entrance
+    since: f32,
+    wait: f32,
+    soon: f32,
     shade: bool,
     track: bool,
 }
@@ -307,6 +348,18 @@ impl Dock {
             on: true,
             drop: None,
             ready: false,
+            lured: false,
+            mini: false,
+            wide: Sp::at(WIDE),
+            tile: [z; 4],
+            nook: Nook::default(),
+            pill: z,
+            brim: z,
+            glow: z,
+            push: z,
+            since: 9.0,
+            wait: 0.0,
+            soon: 0.0,
             shade: true,
             track: false,
         })
@@ -504,6 +557,7 @@ impl Dock {
         if cx.cfg.d.cols <= 0.0 || matches!(self.grab, Grab::Size { .. }) {
             return;
         }
+        self.turned(cx);
         self.refit(cx);
         let (a, z) = (self.area(), self.whole());
         let (cw, ch) = self.cell(cx);
@@ -545,6 +599,10 @@ impl Dock {
             y = y.min(a.bottom() - m - h).max(a.y + m);
             (x, y) = (self.px(x), self.px(y));
         }
+        if self.mini && cx.cfg.d.mini_mode != FLOAT {
+            (x, y) = self.berth(cx, w, h);
+            cx.cfg.d.stick = 0;
+        }
         if self.intro.is_some() {
             return;
         }
@@ -573,12 +631,289 @@ impl Dock {
         let n = dpi(x, y);
         if n != self.s {
             let k = self.s / n;
-            for v in [&mut self.x, &mut self.y] {
+            let [tx, ty, ..] = &mut self.tile;
+            for v in [&mut self.x, &mut self.y, tx, ty] {
                 v.x *= k;
                 v.to *= k;
             }
             self.s = n;
         }
+    }
+
+    // --- the minidock: one button that opens into the dock and closes again
+
+    // how far it's open, 0 to 1
+    fn t(&self) -> f32 {
+        (self.wide.x / WIDE).clamp(0.0, 1.0)
+    }
+    fn tucked(&self) -> bool {
+        self.mini && self.wide.to < WIDE / 2.0
+    }
+    pub fn spread(&self) -> bool {
+        self.mini && !self.tucked()
+    }
+    fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
+        (x * self.s + self.org.0 as f32, y * self.s + self.org.1 as f32)
+    }
+    fn tile_size(&self, cx: &Cx) -> f32 {
+        let d = &cx.cfg.d;
+        if d.mini_size > 0.0 { d.mini_size } else { cx.cfg.icon }.clamp(MINI_MIN, MINI_MAX)
+    }
+
+    // the nearest edge is found again each time, so it's right on any screen
+    fn find_nook(&self, cx: &Cx) -> Nook {
+        let (c, d) = (&cx.cfg, &cx.cfg.d);
+        let (px, py) = d.mini_at.unwrap_or(self.mid());
+        let a = self.dips(work(px, py));
+        let (x, y) = ((px - self.org.0 as f32) / self.s, (py - self.org.1 as f32) / self.s);
+        let far = [x - a.x, y - a.y, a.right() - x, a.bottom() - y];
+        let edge = (0..4).min_by(|i, j| far[*i].total_cmp(&far[*j])).unwrap();
+        let z = self.tile_size(cx);
+        let snap = if c.edge_snap { c.margin } else { 0.0 };
+        // how long it is, how far from the edge, and from the corners
+        let (long, m, end) = match d.mini_mode {
+            EXT => (z, STRIP / 2.0, BRIM + 4.0),
+            ISLE => {
+                let n = self.view(cx).len().clamp(1, 4) as f32;
+                ((z * (n * 0.72 + 0.44)).max(z * 1.6), 8.0, 8.0)
+            }
+            _ => (z, snap, snap),
+        };
+        let (long, z) = (self.px(long), self.px(z));
+        let side = edge % 2 == 0;
+        let (w, h, mx, my) = if side { (z, long, m, end) } else { (long, z, end, m) };
+        let (lo, hi) = ((a.x + mx, a.y + my), (a.right() - mx - w, a.bottom() - my - h));
+        let (mut x, mut y) = ((x - w / 2.0).min(hi.0).max(lo.0), (y - h / 2.0).min(hi.1).max(lo.1));
+        if d.mini_mode != FLOAT || c.edge_snap {
+            match edge {
+                0 => x = lo.0,
+                1 => y = lo.1,
+                2 => x = hi.0,
+                _ => y = hi.1,
+            }
+        }
+        Nook { q: r(self.px(x), self.px(y), w, h), edge, a }
+    }
+    fn tile_box(&self) -> R {
+        let [x, y, w, h] = self.tile.map(|s| s.x);
+        r(x, y, w.max(1.0), h.max(1.0))
+    }
+    // a little larger under the mouse, smaller while it's pressed
+    fn button(&self) -> R {
+        self.tile_box().grow((self.glow.x * 1.5 - self.push.x * 2.5) * (1.0 - self.t()))
+    }
+    // the background there is right now, on its way between the button and the dock
+    fn shape(&self, cx: &Cx) -> R {
+        let (t, p) = (self.t(), self.plate(cx));
+        if t < 1.0 {
+            self.button().blend(&p, t)
+        } else {
+            p
+        }
+    }
+    // where it's going
+    fn aimed(&self) -> R {
+        if self.tucked() {
+            self.nook.q
+        } else {
+            self.goal()
+        }
+    }
+    // the button and what's between it and the edge of the screen
+    fn reach(&self, cx: &Cx) -> R {
+        let Nook { q, edge, a } = self.nook;
+        let more = if cx.cfg.d.mini_mode == EXT { BRIM } else { 0.0 };
+        match edge {
+            _ if cx.cfg.d.mini_mode == FLOAT => q,
+            0 => r(a.x, q.y - more, q.right() - a.x, q.h + 2.0 * more),
+            1 => r(q.x - more, a.y, q.w + 2.0 * more, q.bottom() - a.y),
+            2 => r(q.x, q.y - more, a.right() - q.x, q.h + 2.0 * more),
+            _ => r(q.x - more, q.y, q.w + 2.0 * more, a.bottom() - q.y),
+        }
+    }
+    // is a point on the open dock, or where its button was
+    fn near(&self, cx: &Cx, x: f32, y: f32) -> bool {
+        let group = self.open.as_ref().is_some_and(|o| self.panel(cx, &o.key).0.has(x, y));
+        group || self.reach(cx).join(&self.rect()).has(x, y)
+    }
+    // where a small icon is in the button: its middle, its size, and whether it shows
+    fn perch(&self, b: R, i: usize, n: usize) -> (f32, f32, f32, f32) {
+        let z = b.w.min(b.h);
+        let (x, y) = b.mid();
+        let (dx, dy, m) = self.slot(i.min(8), n, z);
+        // in a row on an island, along whichever way that's long
+        let k = n.clamp(1, 4);
+        let o = (i.min(k - 1) as f32 - (k - 1) as f32 / 2.0) * z * 0.72;
+        let more = (self.nook.q.w.max(self.nook.q.h) - z).max(1.0);
+        let (kx, ky) = (((b.w - z) / more).min(1.0), ((b.h - z) / more).min(1.0));
+        let p = self.pill.x.clamp(0.0, 1.0);
+        let on = |v: bool| v as u8 as f32;
+        (x + mix(dx, o * kx, p), y + mix(dy, o * ky, p), mix(m, z * 0.56, p), mix(on(i < 9), on(i < 4), p))
+    }
+
+    // where the dock opens at an edge
+    fn berth(&self, cx: &Cx, w: f32, h: f32) -> (f32, f32) {
+        let Nook { q, edge, a } = self.find_nook(cx);
+        let m = cx.cfg.margin;
+        let (l, t, e, b) = (a.x + m, a.y + m, a.right() - m - w, a.bottom() - m - h);
+        let (x, y) = q.mid();
+        // the search opens downwards
+        let (x, y) = (x - w / 2.0, self.below.unwrap_or(y - h / 2.0));
+        let (x, y) = match edge {
+            0 => (l, y),
+            1 => (x, t),
+            2 => (e, y),
+            _ => (x, b),
+        };
+        (self.px(x.min(e).max(l)), self.px(y.min(b).max(t)))
+    }
+    // the closed dock goes along with its button
+    fn follow(&mut self, cx: &mut Cx) {
+        let Nook { q, a, .. } = self.find_nook(cx);
+        let ((x, y), w, h) = (q.mid(), self.w.to, self.h.to);
+        self.x.set(self.px((x - w / 2.0).min(a.right() - w).max(a.x)));
+        self.y.set(self.px((y - h / 2.0).min(a.bottom() - h).max(a.y)));
+        cx.cfg.d.stick = 0;
+    }
+    // the button goes to an edge of the screen, beside the dock; the nearest one when none is given
+    fn moor(&mut self, cx: &mut Cx, edge: Option<usize>) {
+        let (g, a) = (self.goal(), self.area());
+        let far = [g.x - a.x, g.y - a.y, a.right() - g.right(), a.bottom() - g.bottom()];
+        let (x, y) = g.mid();
+        let (x, y) = match edge.unwrap_or_else(|| (0..4).min_by(|i, j| far[*i].total_cmp(&far[*j])).unwrap()) {
+            0 => (a.x + 1.0, y),
+            1 => (x, a.y + 1.0),
+            2 => (a.right() - 2.0, y),
+            _ => (x, a.bottom() - 2.0),
+        };
+        cx.cfg.d.mini_at = Some(self.to_px(x, y));
+    }
+    // it stays somewhere inside the open dock
+    fn tether(&self, cx: &mut Cx) {
+        let Some((x, y)) = cx.cfg.d.mini_at else { return };
+        let (g, z) = (self.goal(), self.tile_size(cx) / 2.0);
+        let (l, t) = self.to_px(g.x + z, g.y + z);
+        let (e, b) = self.to_px(g.right() - z, g.bottom() - z);
+        cx.cfg.d.mini_at = Some((x.min(e).max(l), y.min(b).max(t)));
+    }
+
+    // it was made a minidock, or a normal one again
+    fn turned(&mut self, cx: &mut Cx) {
+        if self.mini == cx.cfg.d.mini {
+            return;
+        }
+        self.mini = cx.cfg.d.mini;
+        if !self.mini {
+            self.wide.to = WIDE;
+            return;
+        }
+        cx.cfg.d.mini_size = self.tile_size(cx);
+        cx.cfg.d.mini_at = Some(self.mid());
+        if cx.cfg.d.mini_mode != FLOAT {
+            self.moor(cx, None);
+        }
+        self.fix_tile(cx);
+        self.furl(cx);
+    }
+    fn fix_tile(&mut self, cx: &Cx) {
+        self.nook = self.find_nook(cx);
+        let q = self.nook.q;
+        self.tile = [q.x, q.y, q.w, q.h].map(Sp::at);
+        self.pill.set((cx.cfg.d.mini_mode == ISLE) as u8 as f32);
+        self.brim.set((cx.cfg.d.mini_mode == EXT) as u8 as f32);
+    }
+    fn widen(&mut self, cx: &Cx) {
+        if self.tucked() {
+            self.wide.to = WIDE;
+            (self.since, self.wait, self.tip.to, self.on) = (0.0, 0.0, 0.0, true);
+            self.point(cx);
+        }
+    }
+    fn furl(&mut self, cx: &mut Cx) {
+        self.finish(cx, true);
+        self.fold();
+        self.gather(cx);
+        (self.scroll.to, self.wide.to, self.wait, self.tip.to) = (0.0, 0.0, 0.0, 0.0);
+        (self.hot, self.on) = (Hit::Out, true);
+    }
+    // a click somewhere on the screen
+    pub fn aside(&mut self, cx: &mut Cx, p: POINT) {
+        let (x, y) = ((p.x - self.org.0) as f32 / self.s, (p.y - self.org.1) as f32 / self.s);
+        if self.spread() && matches!(self.grab, Grab::No) && !self.near(cx, x, y) {
+            self.furl(cx);
+        }
+    }
+    // opens and closes by itself; true while it's about to
+    fn tend(&mut self, cx: &mut Cx, dt: f32) -> bool {
+        if !self.mini {
+            return false;
+        }
+        self.since += dt;
+        let shut = self.tucked();
+        let inside = if shut { matches!(self.hot, Hit::Mini | Hit::Rim(_)) } else { self.near(cx, self.mx, self.my) };
+        let idle = matches!(self.grab, Grab::No) && self.edit.is_none() && !cx.busy;
+        let want = if self.lured { shut } else { cx.cfg.mini_hover && idle && shut == inside };
+        if !want {
+            self.wait = 0.0;
+            return false;
+        }
+        self.wait += dt;
+        if self.wait > if self.lured || !shut { 0.35 } else { 0.1 } {
+            if shut {
+                self.widen(cx);
+            } else {
+                self.furl(cx);
+            }
+        }
+        true
+    }
+    fn stow(&mut self, cx: &Cx, dt: f32) -> bool {
+        let mut mv = self.wide.step(dt, if self.wide.to > 0.0 { 15.0 } else { 18.0 });
+        if !self.mini {
+            return mv;
+        }
+        self.nook = self.find_nook(cx);
+        let q = self.nook.q;
+        self.soon = (self.soon - dt).max(0.0);
+        let k = match self.grab {
+            Grab::Tile { live: true, .. } | Grab::Grow { .. } => 60.0,
+            _ if self.soon > 0.0 => 9.0,
+            _ => 19.0,
+        };
+        let gone = self.wide.rest() && self.wide.to > 0.0;
+        for (v, to) in self.tile.iter_mut().zip([q.x, q.y, q.w, q.h]) {
+            v.to = to;
+            if gone {
+                v.set(to);
+            }
+            mv |= v.step(dt, k);
+        }
+        self.pill.to = (cx.cfg.d.mini_mode == ISLE) as u8 as f32;
+        self.brim.to = (cx.cfg.d.mini_mode == EXT) as u8 as f32;
+        self.glow.to = matches!(self.hot, Hit::Mini | Hit::Rim(_)) as u8 as f32;
+        self.push.to = matches!(self.grab, Grab::Tile { live: false, .. }) as u8 as f32;
+        mv | self.pill.step(dt, 19.0) | self.brim.step(dt, 19.0) | self.glow.step(dt, 26.0) | self.push.step(dt, 34.0)
+    }
+    // the strip of an extension; it goes into the edge as the dock opens, or while the button is away from there
+    fn strip(&self) -> Option<(R, f32)> {
+        let (t, k) = (self.t(), self.brim.x.clamp(0.0, 1.0));
+        if t >= 0.5 || k < 0.002 {
+            return None;
+        }
+        let (Nook { q, edge, a }, b) = (self.nook, self.tile_box());
+        let away = if edge % 2 == 0 { (b.x - q.x).abs() } else { (b.y - q.y).abs() };
+        let all = STRIP + 14.0;
+        let out = (t * t * 4.0 * all).max(away).max((1.0 - k) * all).min(all);
+        let (x, y) = b.mid();
+        // its far side is behind the edge
+        let (n, len) = (STRIP + 20.0, if edge % 2 == 0 { b.h } else { b.w } + 2.0 * BRIM);
+        let s = match edge {
+            0 => r(a.x - 20.0 - out, y - len / 2.0, n, len),
+            1 => r(x - len / 2.0, a.y - 20.0 - out, len, n),
+            2 => r(a.right() - STRIP + out, y - len / 2.0, n, len),
+            _ => r(x - len / 2.0, a.bottom() - STRIP + out, len, n),
+        };
+        Some((s, out))
     }
 
     // an icon that's there, or a group with any that are
@@ -922,6 +1257,8 @@ impl Dock {
         self.ready = true;
         self.peek = false;
         self.foot.set(0.0);
+        self.mini = cx.cfg.d.mini;
+        self.wide.set(if self.mini { 0.0 } else { WIDE });
         let pos = cx.cfg.d.pos;
         let v = desk::screen();
         let (px, py) = pos.unwrap_or(((v.right - v.left) as f32 / 2.0 + v.left as f32, 10.0));
@@ -960,6 +1297,28 @@ impl Dock {
             let _ = ShowWindow(self.surf.h, SW_SHOWNA);
         }
         let kind = cx.cfg.kind.min(INTROS.len() - 1);
+        if self.mini {
+            self.fix_tile(cx);
+            self.its.values_mut().for_each(|i| i.a.set(1.0));
+            self.intro = None;
+            if anim {
+                let Nook { q, edge, a } = self.nook;
+                self.vis = Sp { x: 0.0, v: 0.0, to: 1.0 };
+                self.soon = 1.2;
+                match (kind, edge) {
+                    (1, _) => {}
+                    (0 | 2, 0) => self.tile[0].x = a.x - q.w - SHADOW,
+                    (0 | 2, 1) => self.tile[1].x = a.y - q.h - SHADOW,
+                    (0 | 2, 2) => self.tile[0].x = a.right() + SHADOW,
+                    (0 | 2, _) => self.tile[1].x = a.bottom() + SHADOW,
+                    _ => {
+                        let (x, y) = q.mid();
+                        [x - 2.0, y - 2.0, 4.0, 4.0].iter().zip(&mut self.tile).for_each(|(v, s)| s.x = *v);
+                    }
+                }
+            }
+            return;
+        }
         for it in self.its.values_mut() {
             it.a = if anim && !(1..=2).contains(&kind) { Sp::at(0.0) } else { Sp { to: 1.0, ..Sp::at(1.0) } };
         }
@@ -1120,6 +1479,7 @@ impl Dock {
 
     pub fn start(&mut self, cx: &mut Cx, what: What) {
         self.finish(cx, true);
+        self.widen(cx);
         let e = match &what {
             What::Title => {
                 if !std::mem::replace(&mut cx.cfg.d.title_on, true) {
@@ -1324,6 +1684,23 @@ impl Dock {
     }
 
     pub fn at(&self, cx: &Cx, mx: f32, my: f32) -> Hit {
+        if self.tucked() {
+            let q = self.nook.q;
+            let far = [mx - q.x, my - q.y, q.right() - mx, q.bottom() - my];
+            if self.vis.to < 0.5 {
+                return Hit::Out;
+            }
+            if cx.cfg.sizing && !cx.cfg.locked && far.iter().all(|f| *f > -7.0) {
+                // at an edge of the screen only the side away from it
+                let can = |i: usize| cx.cfg.d.mini_mode == FLOAT || i == (self.nook.edge + 2) % 4;
+                let on = |d: f32| (0..4).filter(|i| can(*i) && far[*i] < d).map(|i| 1u8 << i).sum::<u8>();
+                if on(3.0) != 0 {
+                    // corners reach further
+                    return Hit::Rim(on(9.0));
+                }
+            }
+            return if self.reach(cx).has(mx, my) { Hit::Mini } else { Hit::Out };
+        }
         let d = self.plate(cx);
         if self.fall.is_some() {
             return if d.has(mx, my) { Hit::Empty } else { Hit::Out };
@@ -1410,7 +1787,8 @@ impl Dock {
     pub fn cursor(&self) -> windows::core::PCWSTR {
         let e = match (&self.grab, &self.hot) {
             (Grab::Size { edge, .. }, _) => *edge,
-            (Grab::No, Hit::Edge(e)) => *e,
+            (Grab::Grow { edge, .. }, _) => *edge,
+            (Grab::No, Hit::Edge(e) | Hit::Rim(e)) => *e,
             (Grab::Move { .. }, _) => return IDC_ARROW,
             (_, Hit::Find) => return IDC_IBEAM,
             (_, Hit::Title) if self.edit.as_ref().is_some_and(|e| e.0 == What::Title) => return IDC_IBEAM,
@@ -1477,6 +1855,33 @@ impl Dock {
             Grab::Size { edge, from, mx: sx, my: sy } => {
                 let (e, f, dx, dy) = (*edge, *from, mx - *sx, my - *sy);
                 self.stretch(cx, e, f, dx, dy);
+            }
+            Grab::Tile { ox, oy, sx, sy, live } => {
+                *live |= (mx - *sx).hypot(my - *sy) > 6.0 && !cx.cfg.locked;
+                if *live {
+                    let (x, y) = (mx - *ox, my - *oy);
+                    cx.cfg.d.mini_at = Some(self.to_px(x, y));
+                }
+            }
+            Grab::Grow { edge, size, at, sx, sy } => {
+                let (e, z0, at, dx, dy) = (*edge, *size, *at, mx - *sx, my - *sy);
+                let by = [(1, -dx), (2, -dy), (4, dx), (8, dy)].into_iter().filter(|q| e & q.0 != 0).map(|q| q.1);
+                let z = (z0 + by.max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0)).round().clamp(MINI_MIN, MINI_MAX);
+                cx.cfg.d.mini_size = z;
+                if cx.cfg.d.mini_mode == FLOAT {
+                    // the other side stays where it is
+                    let half = (z - z0) / 2.0 * self.s;
+                    let way = |lo: u8, hi: u8| {
+                        if e & hi != 0 {
+                            half
+                        } else if e & lo != 0 {
+                            -half
+                        } else {
+                            0.0
+                        }
+                    };
+                    cx.cfg.d.mini_at = Some((at.0 + way(1, 4), at.1 + way(2, 8)));
+                }
             }
             Grab::Item { key, sx, sy, live, .. } => {
                 if !*live && (mx - *sx).hypot(my - *sy) > 6.0 {
@@ -1752,7 +2157,20 @@ impl Dock {
         if self.fall.is_some() && self.hot != Hit::Out {
             return self.gather(cx);
         }
+        // the rest of a double click on the button isn't for what came up there
+        if self.spread() && self.since < if dbl { 0.7 } else { 0.25 } {
+            return;
+        }
         let (mx, my) = (self.mx, self.my);
+        if self.tucked() {
+            let (x, y) = self.nook.q.mid();
+            self.grab = match self.hot {
+                Hit::Rim(edge) => Grab::Grow { edge, size: self.tile_size(cx), at: self.to_px(x, y), sx: mx, sy: my },
+                Hit::Mini => Grab::Tile { ox: mx - x, oy: my - y, sx: mx, sy: my, live: false },
+                _ => return,
+            };
+            return crate::hold(self.surf.h);
+        }
         if self.finding {
             if let Hit::Item(k) = &self.hot {
                 self.its.get_mut(k).unwrap().press.to = 1.0;
@@ -1876,10 +2294,46 @@ impl Dock {
                 }
                 let q = self.goal();
                 (self.x.to, self.y.to) = if cx.cfg.d.stick == 0 { self.fit(q.x, q.y, q.w, q.h) } else { (q.x, q.y) };
-                self.keep(cx);
+                if self.mini && cx.cfg.d.mini_mode != FLOAT {
+                    self.moor(cx, None);
+                    self.settle(cx);
+                } else {
+                    let was = cx.cfg.d.pos;
+                    self.keep(cx);
+                    let d = &mut cx.cfg.d;
+                    if let (Some(a), Some(b), Some(m)) = (was, d.pos, &mut d.mini_at) {
+                        *m = (m.0 + b.0 - a.0, m.1 + b.1 - a.1);
+                    }
+                    if self.mini {
+                        self.tether(cx);
+                    }
+                }
             }
-            Grab::Size { .. } if cx.cfg.edge_snap => self.settle(cx),
-            Grab::Size { .. } => self.keep(cx),
+            Grab::Size { .. } if self.mini && cx.cfg.d.mini_mode != FLOAT => {
+                self.moor(cx, Some(self.nook.edge));
+                self.settle(cx);
+            }
+            Grab::Size { .. } => {
+                if cx.cfg.edge_snap {
+                    self.settle(cx);
+                } else {
+                    self.keep(cx);
+                }
+                if self.mini {
+                    self.tether(cx);
+                }
+            }
+            Grab::Tile { live: false, .. } => self.widen(cx),
+            Grab::Tile { .. } => {
+                let (x, y) = self.find_nook(cx).q.mid();
+                cx.cfg.d.mini_at = Some(self.to_px(x, y));
+                self.follow(cx);
+                // it may be on another screen now
+                self.rescale();
+                self.follow(cx);
+                self.settle(cx);
+            }
+            Grab::Grow { .. } => self.settle(cx),
             _ => {}
         }
         unsafe {
@@ -1889,6 +2343,9 @@ impl Dock {
     }
 
     pub fn wheel(&mut self, cx: &mut Cx, d: f32) {
+        if self.tucked() {
+            return;
+        }
         if matches!(self.hot, Hit::Chip(_)) {
             let (i, n) = (cx.cfg.d.tab as isize - d.signum() as isize, cx.cfg.d.tabs.len() as isize);
             self.go(cx, i.clamp(0, n - 1) as usize);
@@ -2014,6 +2471,15 @@ impl Dock {
                 m.push(e("Refresh", "\u{E72C}", Cmd::Refresh));
                 let (n, i) = if c.locked { ("Unlock", "\u{E785}") } else { ("Lock", "\u{E72E}") };
                 m.push(e(n, i, Cmd::Flag(crate::Flag::Lock)));
+                if c.d.mini {
+                    m.push(e("Turn Into Normal Dock", "\u{E740}", Cmd::Flag(crate::Flag::Mini)));
+                    let mut l: Vec<Entry> = MINIS.iter().enumerate().map(|(i, n)| e(n, "", Cmd::Mini(i)).one(c.d.mini_mode == i)).collect();
+                    l.push(Entry::line());
+                    l.push(e("Open When Pointing At It", "", Cmd::Flag(crate::Flag::MiniHover)).flip(c.mini_hover));
+                    m.push(e("Minidock Style", "\u{E80A}", Cmd::Nothing).kids(l));
+                } else {
+                    m.push(e("Turn Into Minidock", "\u{E73F}", Cmd::Flag(crate::Flag::Mini)));
+                }
                 m.push(Entry::line());
                 let bg = ["Solid", "Acrylic", "Liquid Glass"].iter().enumerate().map(|(i, n)| e(n, "", Cmd::Mode(i)).one(c.mode == i)).collect();
                 m.push(e("Background", "\u{E790}", Cmd::Nothing).kids(bg));
@@ -2080,7 +2546,8 @@ impl Dock {
         if !self.ready {
             return false;
         }
-        let mut mv = self.peeking(cx, dt);
+        self.turned(cx);
+        let mut mv = self.peeking(cx, dt) | self.tend(cx, dt);
         self.intro_step(cx, dt);
         let intro = self.intro;
         if intro.is_none() {
@@ -2094,7 +2561,7 @@ impl Dock {
             self.scroll.to = if self.aim.live { v } else { self.px(v) };
         }
         let follow = matches!(self.grab, Grab::Move { .. }) || (matches!(self.grab, Grab::Size { .. }) && !cx.cfg.size_snap);
-        let mut roam = false;
+        let mut roam = self.stow(cx, dt);
         let mut slow = 16.0;
         match intro {
             Some(Intro { kind: 0, open: false, .. }) => {
@@ -2320,7 +2787,7 @@ impl Dock {
 
         self.shade = cx.cfg.shadow > 0.0;
         roam |= matches!(self.grab, Grab::Item { live: true, .. });
-        self.region(roam, pan);
+        self.region(cx, roam, pan);
         mv |= self.paint(cx, dt);
         if self.vis.to == 0.0 && self.vis.rest() {
             unsafe {
@@ -2334,12 +2801,16 @@ impl Dock {
 
     // the window covers the whole desktop, but only this part of it is there for the mouse.
     // Windows takes a moment to change it, so it's done when the mouse comes in, not while something glides
-    fn region(&mut self, roam: bool, pan: Option<R>) {
+    fn region(&mut self, cx: &Cx, roam: bool, pan: Option<R>) {
         let all = r(0.0, 0.0, self.surf.w as f32 / self.s, self.surf.ht as f32 / self.s);
         let big = self.fall.is_some() || self.home > 0.0;
-        let mut a = self.rect().grow(if self.shade { SHADOW } else { 9.0 });
+        let part = self.t() < 1.0;
+        let mut a = if part { self.shape(cx) } else { self.rect() }.grow(if self.shade { SHADOW } else { 9.0 });
+        if part {
+            a = a.join(&self.reach(cx));
+        }
         if self.hot != Hit::Out || self.tip.x > 0.01 {
-            let d = self.goal();
+            let d = self.aimed();
             a = a.join(&r(d.x - 90.0, d.y - 40.0 - SHADOW, d.w + 180.0, d.h + 40.0 + SHADOW));
         }
         if self.tip.x > 0.01 || self.tip.to > 0.0 {
@@ -2364,7 +2835,7 @@ impl Dock {
         let a = if big {
             all
         } else if roam {
-            a.join(&self.goal()).grow(140.0)
+            a.join(&self.aimed()).grow(140.0)
         } else {
             a
         };
@@ -2411,9 +2882,9 @@ impl Dock {
         }
     }
 
-    // o: where its own coordinates start
+    // o: where its own coordinates start; from: its place and size in the button of a minidock that isn't all open
     #[allow(clippy::too_many_arguments)]
-    fn icon(&self, cx: &mut Cx, k: &str, o: (f32, f32), dx: f32, op: f32, p: &Pal, lifted: bool) {
+    fn icon(&self, cx: &mut Cx, k: &str, o: (f32, f32), dx: f32, op: f32, p: &Pal, lifted: bool, from: Option<(f32, f32, f32)>) {
         let Some(it) = self.its.get(k) else { return };
         let (n, lab) = (self.unit(cx), cx.cfg.labels);
         let a = it.a.x.clamp(0.0, 1.0) * op;
@@ -2422,6 +2893,8 @@ impl Dock {
         }
         let (x, y) = (o.0 + it.x.x + dx, o.1 + it.y.x);
         let iy = if lab { y - self.px(LABEL / 2.0) } else { y };
+        let t = if from.is_some() { self.t() } else { 1.0 };
+        let (x, iy, n) = from.map_or((x, iy, n), |f| (mix(f.0, x, t), mix(f.1, iy, t), mix(f.2, n, t)));
         let g = cx.g.clone();
         let h = it.hov.x;
         if h > 0.01 && !lifted {
@@ -2429,7 +2902,7 @@ impl Dock {
             let q = r(x - hw, iy - hw, hw * 2.0, hw * 2.0 + if lab { LABEL } else { 0.0 });
             let q = if lab { r(x - hw.max(38.0), q.y, hw.max(38.0) * 2.0, q.h) } else { q };
             let c = if cx.cfg.acc_on { alpha(p.acc, 0.24) } else { p.hover };
-            g.fill(q.grow((h - 1.0) * 4.0), (cx.cfg.radius - cx.cfg.pad).clamp(6.0, 16.0), alpha(c, h * a));
+            g.fill(q.grow((h - 1.0) * 4.0), (cx.cfg.radius - cx.cfg.pad).clamp(6.0, 16.0), alpha(c, h * a * t));
         }
         let k1 = (0.55 + 0.45 * it.a.x) * (1.0 + 0.05 * h - 0.1 * it.press.x) * if lifted { 1.1 } else { 1.0 };
         self.pic(cx, k, x, iy, n * k1, a, it.rot.x, p);
@@ -2437,7 +2910,7 @@ impl Dock {
             let w = self.cell(cx).0.max(76.0) - 6.0;
             let renaming = matches!(&self.edit, Some((What::Item(e), _)) if e == k);
             if !renaming {
-                g.text(&it.name, r(x - w / 2.0, iy + n / 2.0 + 3.0, w, LABEL), 12.0, 400, alpha(p.text, a), Al::M);
+                g.text(&it.name, r(x - w / 2.0, iy + n / 2.0 + 3.0, w, LABEL), 12.0, 400, alpha(p.text, a * t * t), Al::M);
             }
         }
     }
@@ -2453,7 +2926,7 @@ impl Dock {
         let c = cx.cfg.clone();
         let d = self.rect();
         let behind = |cx: &Cx, a: R| cx.wall.as_ref().map_or(0.2, |w| w.lum_in(r(a.x * s, a.y * s, a.w * s, a.h * s)));
-        let lum = behind(cx, self.goal());
+        let lum = behind(cx, self.aimed());
         let (p, inking) = self.ink.pal(&c, lum, 0.0, dt);
         let look = c.dressed();
         // a new wallpaper fades in over the one before it
@@ -2477,13 +2950,28 @@ impl Dock {
         };
         let plate = self.plate(cx);
         let up = plate.y - d.y;
-        let bump = (c.name_back == BUMP && up > 0.5).then(|| {
+        // a minidock on its way: how far, the background it has now, and how much of the rest is there
+        let (t, cur) = (self.t(), self.shape(cx));
+        let late = ((t - 0.55) / 0.45).clamp(0.0, 1.0).powi(2);
+        let shift = (cur.mid().0 - plate.mid().0, cur.y - plate.y);
+        let round = if t < 1.0 {
+            let z = cur.w.min(cur.h);
+            mix(mix(z * 0.24, z / 2.0, self.pill.x.clamp(0.0, 1.0)), round, t)
+        } else {
+            round
+        };
+        let strip = self.strip();
+        let bump = (c.name_back == BUMP && up * late > 0.5).then(|| {
             // it reaches down into the background, so the two are one piece
             let q = self.title_box(cx);
             let k = c.name_round.min(self.cap(cx));
-            (r(q.x, plate.y - up, q.w, up + (k + 14.0).min(plate.h / 2.0)), k.min(up))
+            let up = up * late;
+            (r(q.x + shift.0, cur.y - up, q.w, up + (k + 14.0).min(cur.h / 2.0)), k.min(up))
         });
-        glass(cx, &self.surf, &look, plate, round, 0.0, v, c.shadow, bump);
+        // at the edge of the screen it's cut off, not round
+        g.cut.set(strip.map(|s| self.nook.a.grow(s.1 * 2.0)));
+        glass(cx, &self.surf, &look, cur, round, 0.0, v, c.shadow, strip.map(|s| (s.0, 6.0)).or(bump));
+        g.cut.set(None);
         // without a background only the wallpaper is behind the name
         let bare = c.name_back != FULL && c.name_back != BUMP;
         let sun = if bare && self.title.x > 0.01 { ((behind(cx, self.title_box(cx)) - 0.55) / 0.1).clamp(0.0, 1.0) } else { 0.0 };
@@ -2503,13 +2991,21 @@ impl Dock {
             // the pieces before and after the grid stay clear of the icons that scroll by
             let over = if self.scroll.x > 0.5 { 0.0 } else { 6.0 };
             let under = if self.slack(cx) > self.scroll.x + 0.5 { 0.0 } else { 8.0 };
+            let small = self.button();
+            if t < 1.0 {
+                g.fill(cur, round, alpha(p.hover, self.glow.x.clamp(0.0, 1.0) * (1.0 - t) * v));
+                if keys.is_empty() {
+                    g.glyph("\u{E8A9}", cur, (self.nook.q.h * 0.4).round(), alpha(p.sub, (1.0 - t).powi(3) * v));
+                }
+            }
             g.clip(if loose {
                 r(0.0, 0.0, 99999.0, 99999.0)
             } else {
-                if self.side {
-                    r(d.x + 2.0, body.y - 6.0, d.w - 4.0, body.h + 14.0)
+                let all = if self.side { r(d.x + 2.0, body.y - 6.0, d.w - 4.0, body.h + 14.0) } else { r(d.x, body.y - over, d.w, body.h + over + under) };
+                if t < 1.0 {
+                    cur.grow(12.0).blend(&all, t)
                 } else {
-                    r(d.x, body.y - over, d.w, body.h + over + under)
+                    all
                 }
             });
             if self.fall.is_none() {
@@ -2518,35 +3014,41 @@ impl Dock {
                 if let Some(w) = &self.swap {
                     let t = w.t.x;
                     for k in &w.old {
-                        self.icon(cx, k, org, -w.dir * t * body.w * 0.55, v * (1.0 - t * 1.6).max(0.0), &p, false);
+                        self.icon(cx, k, org, -w.dir * t * body.w * 0.55, v * (1.0 - t * 1.6).max(0.0), &p, false, None);
                     }
                     dx = w.dir * (1.0 - t) * body.w * 0.55;
                     op = v * t;
                 }
                 let (half, n) = (self.cell(cx).0.max(self.cell(cx).1), self.unit(cx) / 2.0);
-                for k in keys.iter().filter(|k| Some(*k) != lift.as_ref()) {
+                for (i, k) in keys.iter().enumerate().filter(|k| Some(k.1) != lift.as_ref()) {
                     let (x, y) = (self.its[k].x.x - off.0, self.its[k].y.x - off.1);
+                    if t < 1.0 {
+                        let (sx, sy, m, on) = self.perch(small, i, keys.len());
+                        let a = if on > 0.0 { mix(on, self.seen(x, y, body, n), t) } else { self.seen(x, y, body, n) * t * t };
+                        self.icon(cx, k, org, dx, op * a * (1.0 - self.its[k].hide.x), &p, false, Some((sx, sy, m)));
+                        continue;
+                    }
                     if loose {
                         // only what will be in sight when everything is back
                         let i = &self.its[k];
                         if self.seen(i.x.to - off.0, i.y.to - off.1, body, n) > 0.5 {
-                            self.icon(cx, k, org, dx, op, &p, false);
+                            self.icon(cx, k, org, dx, op, &p, false, None);
                         }
                     } else if y > -half && y < body.h + half && x > -half && x < body.w + half {
-                        self.icon(cx, k, org, dx, op * self.seen(x, y, body, n) * (1.0 - self.its[k].hide.x), &p, false);
+                        self.icon(cx, k, org, dx, op * self.seen(x, y, body, n) * (1.0 - self.its[k].hide.x), &p, false, None);
                     }
                 }
                 for k in self.left.iter().filter(|k| !keys.contains(k)) {
                     let i = &self.its[k];
                     let a = self.seen(i.x.x - off.0, i.y.x - off.1, body, n) * (1.0 - i.hide.x);
-                    self.icon(cx, k, org, 0.0, v * a, &p, false);
+                    self.icon(cx, k, org, 0.0, v * a * late, &p, false, None);
                 }
                 for k in self.its.iter().filter(|i| i.1.gone && i.1.join.to < 0.5).map(|i| i.0.clone()).collect::<Vec<_>>() {
-                    self.icon(cx, &k, org, 0.0, v, &p, false);
+                    self.icon(cx, &k, org, 0.0, v * late, &p, false, None);
                 }
             }
             if keys.is_empty() && self.intro.is_none() && self.swap.is_none() {
-                g.text(if self.query.is_empty() { "Drop something here" } else { "Nothing found" }, body, 13.0, 400, alpha(p.faint, v), Al::M);
+                g.text(if self.query.is_empty() { "Drop something here" } else { "Nothing found" }, body, 13.0, 400, alpha(p.faint, v * late), Al::M);
             }
             let m = self.slack(cx);
             if m > 0.0 && self.bar.x > 0.01 {
@@ -2558,11 +3060,15 @@ impl Dock {
                 let k = (len * all / (all + m)).max(24.0);
                 let at = up + (len - k) * (self.scroll.x / m).clamp(0.0, 1.0);
                 let q = if self.side { r(body.x + at, d.bottom() - self.foot.x - 7.0, k, 3.0) } else { r(d.right() - 7.0, body.y + at, 3.0, k) };
-                g.fill(q, 2.0, alpha(if c.acc_on { p.acc } else { p.faint }, self.bar.x.min(1.0) * v));
+                g.fill(q, 2.0, alpha(if c.acc_on { p.acc } else { p.faint }, self.bar.x.min(1.0) * v * late));
             }
             g.unclip();
 
-            g.clip(d);
+            g.clip(if t < 1.0 { r(cur.x, cur.y - up, cur.w, cur.h + up) } else { d });
+            if t < 1.0 {
+                g.xf(shift.0, shift.1, 1.0, 0.0, 0.0);
+            }
+            let v = v * late;
             if self.title.x > 0.01 {
                 let k = self.title.x.min(1.0) * v;
                 let q = self.title_box(cx);
@@ -2617,6 +3123,7 @@ impl Dock {
                     _ => g.text(&self.asked, t, 13.5, 400, alpha(p.text, k), Al::L),
                 }
             }
+            g.xf0();
             g.unclip();
 
             if let Some(f) = &self.fall {
@@ -2653,7 +3160,7 @@ impl Dock {
                     let it = &self.its[k];
                     let (dx, dy, m) = self.slot(i.min(8), kids.len(), n);
                     if t >= 1.0 {
-                        self.icon(cx, k, (full.x, full.y), 0.0, v, &p, false);
+                        self.icon(cx, k, (full.x, full.y), 0.0, v, &p, false, None);
                     } else {
                         let up = if c.labels { LABEL / 2.0 } else { 0.0 };
                         let (x, y) = (mix(tx + dx, full.x + it.x.x, t), mix(ty + dy, full.y + it.y.x - up, t));
@@ -2703,7 +3210,7 @@ impl Dock {
                 }
                 _ => org,
             };
-            surf.pen(&g, || self.icon(cx, &k, o, 0.0, 0.95, &p, true));
+            surf.pen(&g, || self.icon(cx, &k, o, 0.0, 0.95, &p, true, None));
         }
         self.edit = edit;
         surf.show();

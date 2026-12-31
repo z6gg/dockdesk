@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+### New
+- **Minidock.** Right-click a dock and turn it into one small button with its icons in it. A click opens the dock, a click anywhere else closes it again.
+- **Three minidock styles.** Floating anywhere, extending from a strip at any edge of the screen, or as an island along one. Drag it to another edge, or pull its side to change its size.
+- **Open minidocks by pointing at them.** A switch in Settings > Dock, off until you want it. They close again when the mouse leaves.
+
 ## 1.1.0
 
 ### New

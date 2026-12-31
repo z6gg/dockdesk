@@ -102,6 +102,7 @@ impl Drop_Impl {
         let key = crate::with(self.h, |cx, d| {
             let k = d.under(cx, pt.x, pt.y).filter(|k| !icons || takes(k) && !self.icons.borrow().contains(k));
             d.drop = k.clone();
+            d.lured = true;
             k
         })
         .flatten();
@@ -141,7 +142,7 @@ impl Drop_Impl {
     }
     fn end(&self) {
         *self.data.borrow_mut() = None;
-        crate::with(self.h, |_, d| d.drop = None);
+        crate::with(self.h, |_, d| (d.drop, d.lured) = (None, false));
         crate::wake();
     }
 }

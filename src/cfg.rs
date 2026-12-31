@@ -117,6 +117,11 @@ pub struct Dk {
     pub tabs_on: bool,
     pub tabs_hide: bool,
     pub fit: bool,
+    // it's one small button until it's opened: floating, extending from an edge, or an island; its size, and its middle in pixels
+    pub mini: bool,
+    pub mini_mode: usize,
+    pub mini_size: f32,
+    pub mini_at: Option<(f32, f32)>,
     pub away: Option<Away>,
 }
 
@@ -135,6 +140,10 @@ impl Default for Dk {
             tabs_on: false,
             tabs_hide: false,
             fit: false,
+            mini: false,
+            mini_mode: 0,
+            mini_size: 0.0,
+            mini_at: None,
             away: None,
         }
     }
@@ -255,6 +264,8 @@ pub struct Cfg {
     pub edge_snap: bool,
     pub margin: f32,
     pub locked: bool,
+    // minidocks open when the mouse comes, and close when it leaves
+    pub mini_hover: bool,
 
     pub mode: usize,
     pub looks: [Look; 3],
@@ -315,6 +326,7 @@ impl Default for Cfg {
             edge_snap: false,
             margin: 14.0,
             locked: false,
+            mini_hover: false,
             mode: SOLID,
             looks: [look(SOLID), look(ACRYLIC), look(GLASS)],
             acc_on: false,
@@ -388,6 +400,7 @@ impl Cfg {
                 d.tabs = Dk::default().tabs;
             }
             d.tab = d.tab.min(d.tabs.len() - 1);
+            d.mini_mode = d.mini_mode.min(2);
         }
         c.mode = c.mode.min(2);
         c.at = 0;
