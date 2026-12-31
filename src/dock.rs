@@ -24,7 +24,7 @@ const EDGE: f32 = 10.0;
 const FULL: usize = 0;
 const BUMP: usize = 2;
 
-// how a minidock sits: anywhere, out of a strip at an edge of the screen, or as an island near one
+// how a minidock sits: anywhere, hanging from an edge of the screen like a drop, or as an island near one
 const FLOAT: usize = 0;
 const EXT: usize = 1;
 const ISLE: usize = 2;
@@ -36,9 +36,10 @@ pub const ISLE_W: (f32, f32) = (40.0, 800.0);
 pub const ISLE_H: (f32, f32) = (20.0, 200.0);
 // how far it's open runs up to this instead of 1, so it comes to rest without a last little jump
 const WIDE: f32 = 1000.0;
-// the strip an extension comes out of: how thick, and how much longer than the button on each side
-const STRIP: f32 = 7.0;
-const BRIM: f32 = 26.0;
+// the same for an extension, and its curves
+pub const EXT_W: (f32, f32) = (20.0, 600.0);
+pub const EXT_H: (f32, f32) = (20.0, 300.0);
+pub const CURVE: (f32, f32) = (0.0, 120.0);
 
 #[derive(Default)]
 struct It {
@@ -265,6 +266,10 @@ pub struct Dock {
     track: bool,
 }
 
+// an extension of a size: its width, its height, its corners, and how wide and deep its curves are
+pub fn ext(z: f32) -> [f32; 5] {
+    [0.8, 0.94, 0.34, 0.42, 0.36].map(|k| (z * k).round())
+}
 // how long an island is for that many icons of a size
 pub fn isle(z: f32, n: f32) -> f32 {
     (z * (n * 0.72 + 0.44)).max(z * 1.6)
@@ -717,6 +722,12 @@ impl Dock {
         if d.mini_size > 0.0 { d.mini_size } else { cx.cfg.icon }.clamp(MINI_MIN, MINI_MAX)
     }
 
+    fn ext(&self, cx: &Cx) -> [f32; 5] {
+        let d = &cx.cfg.d;
+        let [w, h, k, x, y] = ext(self.tile_size(cx));
+        [if d.ext_w > 0.0 { d.ext_w } else { w }, if d.ext_h > 0.0 { d.ext_h } else { h }, d.ext_round.unwrap_or(k), d.ext_curve.unwrap_or(x), d.ext_deep.unwrap_or(y)]
+    }
+
     // the nearest edge is found again each time, so it's right on any screen
     fn find_nook(&self, cx: &Cx) -> Nook {
         let (c, d) = (&cx.cfg, &cx.cfg.d);
@@ -729,7 +740,7 @@ impl Dock {
         let snap = if c.edge_snap { c.margin } else { 0.0 };
         // how long it is, how far from the edge, and from the corners
         let (long, m, end) = match d.mini_mode {
-            EXT => (z, STRIP / 2.0, BRIM + 4.0),
+            EXT => (self.ext(cx)[0], 0.0, self.ext(cx)[3] + 4.0),
             ISLE => {
                 let n = self.view(cx).len().clamp(1, 4) as f32;
                 let (w, h) = (isle(z, n), if side { a.h } else { a.w } - 16.0);
@@ -737,7 +748,11 @@ impl Dock {
             }
             _ => (z, snap, snap),
         };
-        let z = if d.mini_mode == ISLE && d.isle_h > 0.0 { d.isle_h } else { z };
+        let z = match d.mini_mode {
+            EXT => self.ext(cx)[1],
+            ISLE if d.isle_h > 0.0 => d.isle_h,
+            _ => z,
+        };
         let (long, z) = (self.px(long), self.px(z));
         let (w, h, mx, my) = if side { (z, long, m, end) } else { (long, z, end, m) };
         let (lo, hi) = ((a.x + mx, a.y + my), (a.right() - mx - w, a.bottom() - my - h));
@@ -763,11 +778,42 @@ impl Dock {
     // the background there is right now, on its way between the button and the dock
     fn shape(&self, cx: &Cx) -> R {
         let (t, p) = (self.t(), self.plate(cx));
-        if t < 1.0 {
-            self.button().blend(&p, t)
-        } else {
-            p
+        if t >= 1.0 {
+            return p;
         }
+        // an extension goes on behind the edge, so its corners there aren't seen until it leaves
+        let (mut b, n) = (self.button(), self.brim.x.clamp(0.0, 1.0) * (1.0 - self.loose() / 60.0).max(0.0) * (self.ext(cx)[2] + 6.0));
+        match self.nook.edge {
+            0 => (b.x, b.w) = (b.x - n, b.w + n),
+            1 => (b.y, b.h) = (b.y - n, b.h + n),
+            2 => b.w += n,
+            _ => b.h += n,
+        }
+        b.blend(&p, t)
+    }
+    // how far the button is from the edge it belongs to
+    fn loose(&self) -> f32 {
+        let (q, b) = (self.nook.q, self.tile_box());
+        if self.nook.edge % 2 == 0 {
+            (b.x - q.x).abs()
+        } else {
+            (b.y - q.y).abs()
+        }
+    }
+    // the square its small icons are in: further from the edge in an extension, with room around them
+    fn seat(&self) -> R {
+        let (b, k) = (self.button(), self.brim.x.clamp(0.0, 1.0));
+        let side = self.nook.edge % 2 == 0;
+        let (long, deep) = if side { (b.h, b.w) } else { (b.w, b.h) };
+        let (z, o) = ((long * 0.8).min(deep * 0.68), deep / 2.0 - (long / 2.0).min(deep / 2.0));
+        let (x, y) = b.mid();
+        let (x, y) = match self.nook.edge {
+            0 => (x + o, y),
+            1 => (x, y + o),
+            2 => (x - o, y),
+            _ => (x, y - o),
+        };
+        b.blend(&r(x - z / 2.0, y - z / 2.0, z, z), k)
     }
     // where it's going
     fn aimed(&self) -> R {
@@ -780,7 +826,7 @@ impl Dock {
     // the button and what's between it and the edge of the screen
     fn reach(&self, cx: &Cx) -> R {
         let Nook { q, edge, a } = self.nook;
-        let more = if cx.cfg.d.mini_mode == EXT { BRIM } else { 0.0 };
+        let more = if cx.cfg.d.mini_mode == EXT { self.ext(cx)[3] * 0.4 } else { 0.0 };
         match edge {
             _ if cx.cfg.d.mini_mode == FLOAT => q,
             0 => r(a.x, q.y - more, q.right() - a.x, q.h + 2.0 * more),
@@ -975,26 +1021,20 @@ impl Dock {
         self.push.to = matches!(self.grab, Grab::Tile { live: false, .. }) as u8 as f32;
         mv | self.isle.step(dt, 19.0) | self.brim.step(dt, 19.0) | self.glow.step(dt, 26.0) | self.push.step(dt, 34.0)
     }
-    // the strip of an extension; it goes into the edge as the dock opens, or while the button is away from there
-    fn strip(&self) -> Option<(R, f32)> {
-        let (t, k) = (self.t(), self.brim.x.clamp(0.0, 1.0));
-        if t >= 0.5 || k < 0.002 {
-            return None;
-        }
-        let (Nook { q, edge, a }, b) = (self.nook, self.tile_box());
-        let away = if edge % 2 == 0 { (b.x - q.x).abs() } else { (b.y - q.y).abs() };
-        let all = STRIP + 14.0;
-        let out = (t * t * 4.0 * all).max(away).max((1.0 - k) * all).min(all);
-        let (x, y) = b.mid();
-        // its far side is behind the edge
-        let (n, len) = (STRIP + 20.0, if edge % 2 == 0 { b.h } else { b.w } + 2.0 * BRIM);
-        let s = match edge {
-            0 => r(a.x - 20.0 - out, y - len / 2.0, n, len),
-            1 => r(x - len / 2.0, a.y - 20.0 - out, len, n),
-            2 => r(a.right() - STRIP + out, y - len / 2.0, n, len),
-            _ => r(x - len / 2.0, a.bottom() - STRIP + out, len, n),
-        };
-        Some((s, out))
+    // where an extension runs into the edge; the curves go into the dock's sides as those move out, or while it's pulled off
+    fn hang(&self, cx: &Cx) -> Option<[f32; 4]> {
+        let (Nook { edge, a, .. }, [_, h, _, x, y]) = (self.nook, self.ext(cx));
+        let y = y.min(h);
+        let k = self.brim.x.clamp(0.0, 1.0) * (1.0 - self.t() * 2.0).max(0.0) * (1.0 - self.loose() / 40.0).max(0.0);
+        let at = [a.x, a.y, a.right(), a.bottom()][edge];
+        (x * k > 0.5 && y * k > 0.5).then_some([at, edge as f32, x * k, y * k])
+    }
+    // what's behind the edge isn't drawn; once it's off the edge its shadow has room again
+    fn hidden(&self, cur: &R) -> Option<R> {
+        let (Nook { edge, a, .. }, t) = (self.nook, self.t());
+        let off = [cur.x - a.x, cur.y - a.y, a.right() - cur.right(), a.bottom() - cur.bottom()][edge];
+        let more = if off > 0.0 { off * 4.0 + ((t - 0.8) * 5.0).max(0.0) * SHADOW } else { 0.0 };
+        (t < 1.0 && self.brim.x > 0.002).then(|| a.grow(more))
     }
 
     // an icon that's there, or a group with any that are
@@ -1770,9 +1810,9 @@ impl Dock {
                 return Hit::Out;
             }
             if cx.cfg.sizing && !cx.cfg.locked() && far.iter().all(|f| *f > -7.0) {
-                // at an edge of the screen only the side away from it, and the ends of an island
+                // at an edge of the screen not the side that's there
                 let mode = cx.cfg.d.mini_mode;
-                let can = |i: usize| mode == FLOAT || i == (self.nook.edge + 2) % 4 || mode == ISLE && i != self.nook.edge;
+                let can = |i: usize| mode == FLOAT || i != self.nook.edge;
                 let on = |d: f32| (0..4).filter(|i| can(*i) && far[*i] < d).map(|i| 1u8 << i).sum::<u8>();
                 if on(3.0) != 0 {
                     // corners reach further
@@ -1947,36 +1987,36 @@ impl Dock {
             Grab::Grow { edge, size, at, sx, sy } => {
                 let (e, z0, at, dx, dy) = (*edge, *size, *at, mx - *sx, my - *sy);
                 let by = [(1, -dx), (2, -dy), (4, dx), (8, dy)].into_iter().filter(|q| e & q.0 != 0).map(|q| q.1);
-                if cx.cfg.d.mini_mode == ISLE {
+                if cx.cfg.d.mini_mode != FLOAT {
                     // both ends move, it stays where it is
                     let one = |lo: u8, hi: u8, d: f32| if e & lo != 0 { -d } else { d * (e & hi != 0) as u8 as f32 };
                     let (x, y) = (one(1, 4, dx), one(2, 8, dy));
                     let side = self.nook.edge % 2 == 0;
                     let (l, c, ends, top) = if side { (y, x, 10, 5) } else { (x, y, 5, 10) };
+                    let d = &mut cx.cfg.d;
+                    let (w, h, lw, lh) = if d.mini_mode == ISLE { (&mut d.isle_w, &mut d.isle_h, ISLE_W, ISLE_H) } else { (&mut d.ext_w, &mut d.ext_h, EXT_W, EXT_H) };
                     if e & ends != 0 {
-                        cx.cfg.d.isle_w = (at.0 + 2.0 * l).round().clamp(ISLE_W.0, ISLE_W.1);
+                        *w = (at.0 + 2.0 * l).round().clamp(lw.0, lw.1);
                     }
                     if e & top != 0 {
-                        cx.cfg.d.isle_h = (at.1 + c).round().clamp(ISLE_H.0, ISLE_H.1);
+                        *h = (at.1 + c).round().clamp(lh.0, lh.1);
                     }
                     return;
                 }
                 let z = (z0 + by.max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0)).round().clamp(MINI_MIN, MINI_MAX);
                 cx.cfg.d.mini_size = z;
-                if cx.cfg.d.mini_mode == FLOAT {
-                    // the other side stays where it is
-                    let half = (z - z0) / 2.0 * self.s;
-                    let way = |lo: u8, hi: u8| {
-                        if e & hi != 0 {
-                            half
-                        } else if e & lo != 0 {
-                            -half
-                        } else {
-                            0.0
-                        }
-                    };
-                    cx.cfg.d.mini_at = Some((at.0 + way(1, 4), at.1 + way(2, 8)));
-                }
+                // the other side stays where it is
+                let half = (z - z0) / 2.0 * self.s;
+                let way = |lo: u8, hi: u8| {
+                    if e & hi != 0 {
+                        half
+                    } else if e & lo != 0 {
+                        -half
+                    } else {
+                        0.0
+                    }
+                };
+                cx.cfg.d.mini_at = Some((at.0 + way(1, 4), at.1 + way(2, 8)));
             }
             Grab::Item { key, sx, sy, live, .. } => {
                 if !*live && (mx - *sx).hypot(my - *sy) > 6.0 {
@@ -2242,7 +2282,7 @@ impl Dock {
         if self.tucked() {
             let (x, y) = self.nook.q.mid();
             self.grab = match self.hot {
-                Hit::Rim(edge) if cx.cfg.d.mini_mode == ISLE => {
+                Hit::Rim(edge) if cx.cfg.d.mini_mode != FLOAT => {
                     let q = self.nook.q;
                     Grab::Grow { edge, size: 0.0, at: if self.nook.edge % 2 == 0 { (q.h, q.w) } else { (q.w, q.h) }, sx: mx, sy: my }
                 }
@@ -2894,7 +2934,7 @@ impl Dock {
         let part = self.t() < 1.0;
         let mut a = if part { self.shape(cx) } else { self.rect() }.grow(if self.shade { SHADOW } else { 9.0 });
         if part {
-            a = a.join(&self.reach(cx).grow(if self.shade { SHADOW } else { 0.0 }));
+            a = a.join(&self.reach(cx).grow(if self.shade { SHADOW } else { 0.0 } + if cx.cfg.d.mini_mode == EXT { self.ext(cx)[3] } else { 0.0 }));
         }
         if self.hot != Hit::Out || self.tip.x > 0.01 {
             let d = self.aimed();
@@ -3051,11 +3091,11 @@ impl Dock {
         let side = mix(shift.0[0], shift.0[2], self.name_x.x);
         let round = if t < 1.0 {
             let z = cur.w.min(cur.h);
-            mix(mix(z * 0.24, z / 2.0, self.isle.x.clamp(0.0, 1.0)), round, t)
+            let own = mix(mix(z * 0.24, z / 2.0, self.isle.x.clamp(0.0, 1.0)), self.ext(cx)[2], self.brim.x.clamp(0.0, 1.0));
+            mix(own, round, t)
         } else {
             round
         };
-        let strip = self.strip();
         let bump = (c.name_back == BUMP && up * late > 0.02).then(|| {
             // it reaches down into the background, so the two are one piece
             let q = self.title_box(cx);
@@ -3064,10 +3104,11 @@ impl Dock {
             // past the round corner too: at the very side the two share one straight edge
             (r(q.x + side, cur.y - up, q.w, up + (k + round.max(14.0)).min(cur.h)), k.min(up), up.min(12.0))
         });
-        // at the edge of the screen it's cut off, not round
-        g.cut.set(strip.map(|s| self.nook.a.grow(s.1 * 2.0)));
-        glass(cx, &self.surf, (c.mode, &look), cur, round, 0.0, v, c.shadow, strip.map(|s| (s.0, 6.0, 12.0)).or(bump));
+        g.cut.set(self.hidden(&cur));
+        g.hang.set(self.hang(cx));
+        glass(cx, &self.surf, (c.mode, &look), cur, round, 0.0, v, c.shadow, bump);
         g.cut.set(None);
+        g.hang.set(None);
         // without a background only the wallpaper is behind the name
         let bare = c.name_back != FULL && c.name_back != BUMP;
         let sun = if bare && self.title.x > 0.01 { self.sun.x.clamp(0.0, 1.0) } else { 0.0 };
@@ -3087,11 +3128,11 @@ impl Dock {
             // the pieces before and after the grid stay clear of the icons that scroll by
             let over = if self.scroll.x > 0.5 { 0.0 } else { 6.0 };
             let under = if self.slack(cx) > self.scroll.x + 0.5 { 0.0 } else { 8.0 };
-            let small = self.button();
+            let small = self.seat();
             if t < 1.0 {
-                g.fill(cur, round, alpha(p.hover, self.glow.x.clamp(0.0, 1.0) * (1.0 - t) * v));
+                g.fill(cur, round, alpha(p.hover, self.glow.x.clamp(0.0, 1.0) * (1.0 - self.brim.x.clamp(0.0, 1.0)) * (1.0 - t) * v));
                 if keys.is_empty() {
-                    g.glyph("\u{E8A9}", cur, (self.nook.q.h * 0.4).round(), alpha(p.sub, (1.0 - t).powi(3) * v));
+                    g.glyph("\u{E8A9}", small, (small.w.min(small.h) * 0.4).round(), alpha(p.sub, (1.0 - t).powi(3) * v));
                 }
             }
             g.clip(if loose {

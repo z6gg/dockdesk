@@ -133,6 +133,12 @@ pub struct Dk {
     // the island along the edge and away from it, 0 for as big as its icons need
     pub isle_w: f32,
     pub isle_h: f32,
+    // the same for an extension, its corners, and the curves it runs into the edge of the screen in
+    pub ext_w: f32,
+    pub ext_h: f32,
+    pub ext_round: Option<f32>,
+    pub ext_curve: Option<f32>,
+    pub ext_deep: Option<f32>,
     pub mini_at: Option<(f32, f32)>,
     pub away: Option<Away>,
 }
@@ -163,6 +169,11 @@ impl Default for Dk {
             mini_size: 0.0,
             isle_w: 0.0,
             isle_h: 0.0,
+            ext_w: 0.0,
+            ext_h: 0.0,
+            ext_round: None,
+            ext_curve: None,
+            ext_deep: None,
             mini_at: None,
             away: None,
         }

@@ -1,7 +1,7 @@
 use crate::anim::mix;
 use crate::cfg::*;
 use crate::desk;
-use crate::dock::{isle, INTROS, ISLE_H, ISLE_W, MINIS, MINI_MAX, MINI_MIN};
+use crate::dock::{ext, isle, CURVE, EXT_H, EXT_W, INTROS, ISLE_H, ISLE_W, MINIS, MINI_MAX, MINI_MIN};
 use crate::gfx::*;
 use crate::news::News;
 use crate::ui::*;
@@ -438,6 +438,31 @@ impl Settings {
                                 k.choose("Minidock Style", &MINIS, &mut c.d.mini_mode);
                                 let def = c.icon.clamp(MINI_MIN, MINI_MAX);
                                 k.slide("Minidock Size", &mut c.d.mini_size, MINI_MIN, MINI_MAX, def, 2.0, px);
+                                if c.d.mini_mode == 1 {
+                                    let d = &mut c.d;
+                                    let [w, h, n, x, y] = ext(if d.mini_size > 0.0 { d.mini_size } else { def });
+                                    for (t, v, (lo, hi), def) in [("Extension Width", &mut d.ext_w, EXT_W, w), ("Extension Height", &mut d.ext_h, EXT_H, h)] {
+                                        let was = if *v > 0.0 { *v } else { def };
+                                        let mut now = was;
+                                        k.slide(t, &mut now, lo, hi, def, 2.0, px);
+                                        if now != was {
+                                            *v = if now == def { 0.0 } else { now };
+                                        }
+                                    }
+                                    let turns = [
+                                        ("Extension Corner Radius", &mut d.ext_round, 60.0, n),
+                                        ("Width Of Its Curves", &mut d.ext_curve, CURVE.1, x),
+                                        ("Depth Of Its Curves", &mut d.ext_deep, CURVE.1, y),
+                                    ];
+                                    for (t, v, hi, def) in turns {
+                                        let was = v.unwrap_or(def);
+                                        let mut now = was;
+                                        k.slide(t, &mut now, CURVE.0, hi, def, 1.0, px);
+                                        if now != was {
+                                            *v = Some(now).filter(|n| *n != def);
+                                        }
+                                    }
+                                }
                                 if c.d.mini_mode == 2 {
                                     let d = &mut c.d;
                                     let z = if d.mini_size > 0.0 { d.mini_size } else { def };

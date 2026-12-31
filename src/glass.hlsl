@@ -8,8 +8,8 @@ cbuffer P : register(b0) {
     float4 s;  // saturation, brightness, shadow, shadow size px
     float4 z;  // outline, pixels per dip, its width, 1 for a color of its own
     float4 o;  // that color
-    float4 t;  // a second piece grown together with it, px
-    float4 e;  // its radius, 1 when there is one, how softly they meet, 1 with the same light all around, 2 for a whole window
+    float4 t;  // a second piece grown together with it, px; or an edge of the screen: where, which, and how wide and deep the curves into it are
+    float4 e;  // its radius, 1 when there is one, 2 for an edge, how softly they meet, 1 with the same light all around, 2 for a whole window
 };
 Texture2D soft : register(t0);
 SamplerState sm : register(s0);
@@ -24,15 +24,34 @@ float sd(float2 p, float2 h, float k) {
     return length(max(q, 0)) + min(max(q.x, q.y), 0) - k;
 }
 
+// how far from the edge of the screen it hangs on
+float off(float2 at) {
+    return t.y < .5 ? at.x - t.x : t.y < 1.5 ? at.y - t.x : t.y < 2.5 ? t.x - at.x : t.x - at.y;
+}
+
 // the outline, with the piece the name is on
 float shape(float2 p, float2 h, float k) {
     float d = sd(p, h, k);
     if (e.y < .5) return d;
+    if (e.y > 1.5) {
+        // like water: the sides run into the edge in a quarter of an ellipse, and the edge itself isn't seen
+        float v = off(p + r.xy + h);
+        float2 u = max(1 - float2(d, v) / t.zw, 0);
+        float n = length(u), n1 = length(u / t.zw);
+        return max(n1 > 0 ? (1 - n) * n / n1 : min(d, v), d - t.z);
+    }
     float2 q = t.zw * .5;
     float d2 = sd(p + r.xy + h - t.xy - q, q, min(e.x, min(q.x, q.y))), m = max(e.z - abs(d - d2), 0) / e.z;
     // where the two share an edge the joint would swell over it
     float2 at = p + r.xy + h, over = max(min(r.xy, t.xy) - at, at - max(r.xy + r.zw, t.xy + t.zw));
     return max(min(d, d2) - m * m * e.z * .25, max(over.x, over.y));
+}
+
+// what throws the shadow; the outline above is only right close to it
+float cast(float2 p, float2 h, float k) {
+    if (e.y < 1.5) return shape(p, h, k);
+    float d = sd(p, h, k), w = length(max(float2(d - t.z, off(p + r.xy + h)), 0)), n = 1.17 * min(t.z, t.w), m = max(n - abs(d - w), 0);
+    return min(d, w) - m * m / (4 * n);
 }
 
 float hash(float2 p) {
@@ -51,7 +70,7 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
 
     float sh = 0;
     if (s.z > 0) {
-        float x = saturate(1 - max(shape(p - float2(0, s.w * .22), h, k), 0) / (s.w * .78));
+        float x = saturate(1 - max(cast(p - float2(0, s.w * .22), h, k), 0) / (s.w * .78));
         sh = s.z * x * x * x;
     }
     float cov = saturate(.5 - d);

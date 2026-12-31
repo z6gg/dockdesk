@@ -117,6 +117,8 @@ pub struct Gfx {
     s: Cell<f32>,
     // glass isn't drawn outside of this
     pub cut: Cell<Option<R>>,
+    // the edge of the screen glass hangs on like a drop: where, which one, and how wide and deep it runs into it
+    pub hang: Cell<Option<[f32; 4]>>,
     // for the next glass: 1 with the same light all around, 2 when it's a whole window
     pub even: Cell<f32>,
     _q: Option<DispatcherQueueController>,
@@ -258,6 +260,7 @@ impl Gfx {
                 wide: Default::default(),
                 s: Cell::new(1.0),
                 cut: Cell::new(None),
+                hang: Cell::new(None),
                 even: Cell::new(0.0),
                 dev,
                 dc,
@@ -426,6 +429,10 @@ impl Gfx {
             (lx, ly) = (x / n, y / n);
         }
         let (t, tr, soft) = bump.unwrap_or((R::default(), 0.0, 12.0));
+        let (tail, two) = match self.hang.get() {
+            Some([at, edge, w, h]) => ([at * s, edge, w * s, h * s], 2.0),
+            _ => ([t.x * s, t.y * s, t.w * s, t.h * s], bump.is_some() as u8 as f32),
+        };
         let p: [f32; 44] = [
             a.x * s,
             a.y * s,
@@ -463,17 +470,17 @@ impl Gfx {
             ink[1],
             ink[2],
             k.small as u8 as f32,
-            t.x * s,
-            t.y * s,
-            t.w * s,
-            t.h * s,
+            tail[0],
+            tail[1],
+            tail[2],
+            tail[3],
             tr * s,
-            bump.is_some() as u8 as f32,
+            two,
             soft * s,
             self.even.get(),
         ];
         let e = if bump.is_some() { a.join(&t) } else { a };
-        let e = e.grow(if shadow > 0.0 { SHADOW } else { 2.0 });
+        let e = e.grow(if shadow > 0.0 { SHADOW } else { 2.0 } + self.hang.get().map_or(0.0, |h| h[2]));
         let e = self.cut.get().map_or(e, |c| {
             let (x, y) = (e.x.max(c.x), e.y.max(c.y));
             r(x, y, (e.right().min(c.right()) - x).max(0.0), (e.bottom().min(c.bottom()) - y).max(0.0))
