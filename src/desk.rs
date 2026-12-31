@@ -147,7 +147,7 @@ pub fn toggle(show: bool) {
             let _ = ShowWindowAsync(h, if show { SW_SHOWNA } else { SW_HIDE });
         }
         // back as they were, unless the screen is another one by now
-        if let Some((v, l)) = show.then(|| HID.lock().unwrap().take()).flatten().filter(|h| h.0 == screen()) {
+        if let Some((_, l)) = show.then(|| HID.lock().unwrap().take()).flatten().filter(|h| h.0 == screen()) {
             go(move || {
                 std::thread::sleep(Duration::from_millis(150));
                 arrange(l, 4);

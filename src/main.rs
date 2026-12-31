@@ -2074,7 +2074,9 @@ impl App {
             Cmd::Back(l, x, y) => {
                 let l: Vec<(usize, String)> = l.into_iter().filter_map(|(k, h)| Some((self.dock_of(h)?, k))).collect();
                 let mut files = self.files(&l);
-                files.iter().for_each(|k| drop(self.cx.cfg.spots.remove(&k.to_lowercase())));
+                for k in &files {
+                    self.cx.cfg.spots.remove(&k.to_lowercase());
+                }
                 l.iter().for_each(|(i, k)| self.put(k, *i, false, None));
                 let c = &self.cx.cfg;
                 files.retain(|k| !(0..c.docks.len()).any(|i| c.dock(i).has(k)));
