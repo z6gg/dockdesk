@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::System::WinRT::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionRoundedRectangleGeometry, CompositionStretch, Compositor, SpriteVisual};
+use windows::UI::Composition::{CompositionStretch, Compositor, SpriteVisual};
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub type C = [f32; 4];
@@ -153,8 +153,6 @@ pub struct Surf {
     bmp: Option<ID2D1Bitmap1>,
     vis: SpriteVisual,
     live: Option<SpriteVisual>,
-    // the only part of the live view that's seen
-    hole: Option<CompositionRoundedRectangleGeometry>,
     _t: DesktopWindowTarget,
 }
 
@@ -335,7 +333,7 @@ impl Gfx {
             vis.SetSize(Vector2 { X: w as f32, Y: ht as f32 })?;
             root.Children()?.InsertAtTop(&vis)?;
             t.SetRoot(&root)?;
-            Ok(Surf { h, w: w.max(1), ht: ht.max(1), sc, rtv: None, bmp: None, vis, live, hole: None, _t: t })
+            Ok(Surf { h, w: w.max(1), ht: ht.max(1), sc, rtv: None, bmp: None, vis, live, _t: t })
         }
     }
 
@@ -736,20 +734,6 @@ impl Surf {
         if let Some(v) = &self.live {
             let _ = v.SetIsVisible(on);
         }
-    }
-
-    // the live view only inside of this
-    pub fn hug(&mut self, g: &Gfx, a: R, rad: f32) -> Result<()> {
-        let Some(v) = &self.live else { return Ok(()) };
-        if self.hole.is_none() {
-            let q = g.comp.CreateRoundedRectangleGeometry()?;
-            v.SetClip(&g.comp.CreateGeometricClipWithGeometry(&q)?)?;
-            self.hole = Some(q);
-        }
-        let (q, s) = (self.hole.as_ref().unwrap(), g.s.get());
-        q.SetOffset(Vector2 { X: a.x * s, Y: a.y * s })?;
-        q.SetSize(Vector2 { X: a.w * s, Y: a.h * s })?;
-        q.SetCornerRadius(Vector2 { X: rad * s, Y: rad * s })
     }
 
     // what was drawn since begin()

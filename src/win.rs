@@ -74,6 +74,8 @@ pub struct Win {
     vis: Sp,
     // the next frame is only for a picture of it, without the background
     pub want: bool,
+    // for that many frames it comes without the blur, which is on the screen before the rest
+    pub plain: u8,
     pub pic: Option<ID2D1Bitmap1>,
 }
 
@@ -128,6 +130,7 @@ impl Win {
             one,
             vis: Sp { x: 0.0, v: 0.0, to: 1.0 },
             want: false,
+            plain: 0,
             pic: None,
         })
     }
@@ -231,7 +234,8 @@ impl Win {
         (u.dt, u.moving, u.hand, u.ibeam) = (dt, false, false, false);
         let (w, h) = (self.surf.w as f32 / self.s, self.surf.ht as f32 / self.s);
         let k = c.look();
-        self.surf.live(live_blur(c.mode, k));
+        self.surf.live(self.plain == 0 && live_blur(c.mode, k));
+        self.plain = self.plain.saturating_sub(1);
         // Windows rounds the corners itself, so the glass goes a bit beyond them
         let min = least(c.mode);
         if !self.want {

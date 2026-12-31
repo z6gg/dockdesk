@@ -296,6 +296,8 @@ pub fn slow() -> f32 {
     *S.get_or_init(|| std::env::var("DOCKDESK_SLOW").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0f32).max(1.0))
 }
 const AWAY: i32 = 20000;
+// frames until something new is on the screen for sure, and what was there before can go
+const STAY: u8 = 3;
 
 pub fn show(h: HWND, front: bool) {
     unsafe {
@@ -995,7 +997,7 @@ impl App {
                         if let Some(n) = &mut self.news {
                             n.leave(cx);
                         }
-                        if let Some((o, _)) = self.old.replace((s, 3)) {
+                        if let Some((o, _)) = self.old.replace((s, STAY)) {
                             shut(o.win.surf.h);
                         }
                         (self.live[2], self.live[5]) = (true, true);

@@ -49,6 +49,8 @@ pub struct News {
     corner: (i32, i32),
     // the middle of its place in the settings, on the screen
     spot: (i32, i32),
+    // frames until it leaves, the settings are still there under it
+    wait: u8,
     over: bool,
 }
 
@@ -168,7 +170,7 @@ impl News {
     fn with(sheet: Sheet, size: (f32, f32)) -> Self {
         let ui = Ui { mx: -1.0, my: -1.0, ..Default::default() };
         let still = Sp::default();
-        Self { win: None, sheet, size, ui, ink: Ink::default(), logo: (0, None), card: still, rise: true, fly: still, corner: (0, 0), spot: (0, 0), over: false }
+        Self { win: None, sheet, size, ui, ink: Ink::default(), logo: (0, None), card: still, rise: true, fly: still, corner: (0, 0), spot: (0, 0), wait: 0, over: false }
     }
     pub fn new(cx: &Cx) -> Self {
         let n = cx.up.new.as_ref().map_or(0, |n| n.notes.len().min(4)) as f32;
@@ -238,7 +240,9 @@ impl News {
         let at = w.at();
         self.corner = (at[0], at[1]);
         self.fly.set(from as u8 as f32);
+        self.wait = if from { crate::STAY } else { 0 };
         if from {
+            w.plain = crate::STAY;
             w.stay(true);
             w.put(self.spot.0 - at[2] / 2, self.spot.1 - at[3] / 2);
         }
@@ -296,7 +300,12 @@ impl News {
         let mut mv = self.card.step(dt, 24.0);
         if let Some(w) = &mut self.win {
             let was = self.fly.x;
-            mv |= self.fly.step(dt, 15.0);
+            if self.wait > 0 {
+                self.wait -= 1;
+                mv = true;
+            } else {
+                mv |= self.fly.step(dt, 15.0);
+            }
             if was != self.fly.x || was > 0.0 {
                 let (at, k) = (w.at(), self.fly.x);
                 let go = |a: i32, b: i32| mix(a as f32, b as f32, k).round() as i32;

@@ -1,11 +1,11 @@
 // the task manager on its way out: the start animation of the docks, backwards. It plays in a window
 // over the whole screen, so nothing of the real one has to change its size
 use crate::anim::mix;
-use crate::cfg::Cfg;
+use crate::cfg::Look;
+use crate::desk;
 use crate::dock::{self, INTROS};
 use crate::gfx::*;
 use crate::tasks::Tasks;
-use crate::win::least;
 use crate::Cx;
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -18,12 +18,15 @@ pub struct Out {
     // the window as it was, and the screen, in this one
     a: R,
     area: R,
+    // what's in it, without the background; and how all of it looked on the screen, which is its background when blurred
     pic: Option<ID2D1Bitmap1>,
+    shot: Back,
     cuts: Vec<f32>,
     kind: usize,
     // how wide the small round piece is
     small: f32,
-    look: Cfg,
+    mode: usize,
+    look: Look,
     t: f32,
     // the real one stays under it until this is on the screen for sure
     was: Option<Tasks>,
@@ -52,23 +55,28 @@ impl Out {
         let (x, y) = (m.left.min(at[0] - far), m.top.min(at[1] - far));
         // a line short of the screen, or Windows takes it for a fullscreen app
         let (w, h) = (m.right.max(at[0] + at[2] + far) - x, m.bottom.max(at[1] + at[3] + far) - y - 1);
-        let look = cx.cfg.calm();
+        let shot = desk::shot(&cx.g, at[0], at[1], at[2], at[3])?;
+        let c = cx.cfg.calm();
+        // the colors are in the picture already
+        let look = Look { opacity: 0.0, blur: 120.0, sat: 1.0, bright: 1.0, tint: 0.0, frost: 0.0, refract: 0.0, disp: 0.0, roam: false, ..c.look().clone() };
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
         let hwnd = crate::window(crate::OUT, WS_POPUP, ex, x, y, w, h, None)?;
         let d = |a: i32, b: i32, w: i32, h: i32| r((a - x) as f32 / s, (b - y) as f32 / s, w as f32 / s, h as f32 / s);
         let mut o = Self {
-            surf: cx.g.surf(hwnd, w as u32, h as u32, live_blur(look.mode, look.look()))?,
+            surf: cx.g.surf(hwnd, w as u32, h as u32, false)?,
             s,
             a: d(at[0], at[1], at[2], at[3]),
             area: d(m.left, m.top, m.right - m.left, m.bottom - m.top),
             pic,
+            shot,
             cuts,
-            kind: if look.intro { look.kind.min(INTROS.len() - 1) } else { 1 },
-            small: look.icon + look.gap,
+            kind: if c.intro { c.kind.min(INTROS.len() - 1) } else { 1 },
+            small: c.icon + c.gap,
+            mode: c.mode,
             look,
             t: 0.0,
             was: None,
-            wait: 3,
+            wait: crate::STAY,
         };
         o.draw(&cx.g);
         unsafe {
@@ -125,19 +133,21 @@ impl Out {
         // when one row goes after the other
         let gap = 0.24 / n as f32;
         // its shape, its corners, how much of it is there, and how much of what's in it
-        let (mut q, mut rad, mut v, mut op, end) = (a, 8.0, 1.0, 1.0, [0.78, 0.26, 0.5, 0.5, 0.52, 0.52][self.kind]);
+        let (mut q, mut rad, mut v, mut op, mut off, end) = (a, 8.0, 1.0, 1.0, (0.0, 0.0), [0.78, 0.26, 0.5, 0.5, 0.52, 0.52][self.kind]);
         match self.kind {
             0 => {
                 // everything in it goes, it draws together into a round piece, and that slides off
                 let m = soft(t / 0.42);
                 let (w, h) = (mix(a.w, k, m), mix(a.h, k, m));
                 let (go, z) = (self.away(k, k), fall((t - 0.36) / 0.42));
-                q = r(a.x + (a.w - w) / 2.0 + go.0 * z, a.y + (a.h - h) / 2.0 + go.1 * z, w, h);
+                off = (go.0 * z, go.1 * z);
+                q = r(a.x + (a.w - w) / 2.0 + off.0, a.y + (a.h - h) / 2.0 + off.1, w, h);
                 (rad, op) = (mix(8.0, k / 2.0, m), 1.0 - soft(t / 0.18));
             }
             2 => {
                 let (go, z) = (self.away(a.w, a.h), fall(t / 0.5));
-                q = r(a.x + go.0 * z, a.y + go.1 * z, a.w, a.h);
+                off = (go.0 * z, go.1 * z);
+                q = r(a.x + off.0, a.y + off.1, a.w, a.h);
             }
             3 => {
                 let w = mix(a.w, k, soft(t / 0.42));
@@ -147,16 +157,15 @@ impl Out {
             4 | 5 => v = 1.0 - soft((t - 0.32) / 0.2),
             _ => v = 1.0 - soft(t / 0.26),
         }
-        let c = &self.look;
-        let _ = self.surf.hug(g, q, rad);
-        g.glass(&self.surf, q, rad, c.mode, c.look(), least(c.mode), None, 1.0, 0.35);
         let s = self.s;
+        let back = Some((&self.shot, -(a.x + off.0) * s, -(a.y + off.1) * s));
+        g.glass(&self.surf, q, rad, self.mode, &self.look, 0.0, back, 1.0, 0.35);
         self.surf.pen(g, || {
             let Some(b) = &self.pic else { return };
+            let (whole, to) = (r(0.0, 0.0, a.w * s, a.h * s), r(a.x + off.0, a.y + off.1, a.w, a.h));
             g.clip(q);
             if self.kind < 4 {
-                let (x, y) = if self.kind == 2 { (q.x, q.y) } else { (a.x, a.y) };
-                g.part(b, r(0.0, 0.0, a.w * s, a.h * s), r(x, y, a.w, a.h), op);
+                g.part(b, whole, to, op);
             } else {
                 let px = |y: f32| (y * s).round();
                 let all: Vec<f32> = [0.0].into_iter().chain(self.cuts.iter().map(|y| px(*y))).chain([a.h * s]).collect();
@@ -175,6 +184,8 @@ impl Out {
                 }
                 g.xf0();
             }
+            // it begins as exactly what was there
+            g.part(&self.shot.sharp, whole, to, 1.0 - soft(t / 0.09));
             g.unclip();
         });
         self.surf.fade(v);

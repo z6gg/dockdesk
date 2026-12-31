@@ -14,14 +14,15 @@ function put($c, $n, $v) { $c | Add-Member $n $v -Force }
 function film($n, $do) { $a = [U]::clock.Elapsed.TotalSeconds; & $do; $script:clips += , @($n, $a, ([U]::clock.Elapsed.TotalSeconds - $a)) }
 # presses the X of the window by that name
 function leave($n) {
-    $w = [regex]::Match([U]::windows(), "DockDeskWindow '$n' (-?\d+),(-?\d+),(-?\d+),(-?\d+)")
+    # the popup has the same name as the settings, but it's smaller
+    $w = [regex]::Matches([U]::windows(), "DockDeskWindow '$n' (-?\d+),(-?\d+),(-?\d+),(-?\d+)") | Where-Object { $l = [int]$_.Groups[3].Value - [int]$_.Groups[1].Value; $l -gt 600 -and $l -lt 1900 } | Select-Object -First 1
     [U]::to([int]$w.Groups[3].Value - 24, [int]$w.Groups[2].Value + 21, 0.2); [U]::rest(0.15); [U]::click()
 }
 function sets { Start-Process app/DockDesk.exe }
 [U]::to(200, 960, 0.1)
 with { param($c) $c.seen = '1.1.0'; $c.delay = 0 }
 Start-Sleep 4; shot corner
-film fly { sets; [U]::rest(1.8) }; shot inside
+film fly { sets; [U]::rest(2.6) }; shot inside
 [U]::windows() | Set-Content film/w0.txt
 film back { leave 'DockDesk'; [U]::to(200, 960, 0.1); [U]::rest(1.6) }; shot again
 [U]::windows() | Set-Content film/w1.txt
