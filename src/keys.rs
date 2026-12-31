@@ -1,10 +1,11 @@
 // typing while the mouse is over a dock searches in it. The dock never takes the focus from the app in front, so the keys
 // are caught on their way there; only while the mouse is inside. Shortcuts that Windows keeps to itself are caught here too
-use crate::{post_to, WM_COMBO, WM_TYPE};
+use crate::{post, post_to, WM_BAND, WM_COMBO, WM_PICKS, WM_TYPE};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -21,6 +22,10 @@ static BORN: AtomicBool = AtomicBool::new(false);
 static MENU: AtomicIsize = AtomicIsize::new(0);
 // a minidock is open, a click beside it closes it
 static AWAY: AtomicBool = AtomicBool::new(false);
+// the desktop is in front, so a click there can be the start of a selection; the mouse is only listened to while it is
+static FRONT: AtomicBool = AtomicBool::new(false);
+// docks are selected
+static PICKS: AtomicBool = AtomicBool::new(false);
 
 // the shortcut to look for, held keys << 16 | key, as RegisterHotKey has them; the Windows key on its own is 0x5b
 static WANT: AtomicU32 = AtomicU32::new(0);
@@ -67,6 +72,38 @@ pub fn away(on: bool) {
     }
 }
 
+pub fn picks(on: bool) {
+    if !crate::quiet() && PICKS.swap(on, Relaxed) != on {
+        nudge();
+    }
+}
+// starts to look out for the desktop
+pub fn start() {
+    if !crate::quiet() {
+        FRONT.store(unsafe { desktop(GetForegroundWindow()) }, Relaxed);
+        nudge();
+    }
+}
+
+unsafe fn desktop(h: HWND) -> bool {
+    let mut b = [0u16; 32];
+    let n = GetClassNameW(GetAncestor(h, GA_ROOT), &mut b) as usize;
+    matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW")
+}
+// another window came in front
+unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
+    let on = desktop(h);
+    if FRONT.swap(on, Relaxed) == on {
+        return;
+    }
+    nudge();
+    // the click that did it was over before anybody listened
+    let (mut at, key) = (POINT::default(), if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON });
+    if on && GetAsyncKeyState(key.0 as i32) < 0 && GetCursorPos(&mut at).is_ok() && desktop(WindowFromPoint(at)) {
+        post(WM_BAND, at.x as usize, at.y as isize);
+    }
+}
+
 pub fn over(h: HWND) {
     if crate::quiet() {
         return;
@@ -104,6 +141,7 @@ fn nudge() {
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let (mut hook, mut clicks): (Option<HHOOK>, Option<HHOOK>) = (None, None);
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         // Windows silently drops a hook that was slow once, so one that's there for good is renewed now and then
         SetTimer(None, 0, 600_000, None);
         loop {
@@ -112,13 +150,13 @@ fn nudge() {
                     let _ = UnhookWindowsHookEx(h);
                 }
             }
-            let on = DOCK.load(Relaxed) != 0 || WANT.load(Relaxed) != 0 || REC.load(Relaxed) != 0;
+            let on = DOCK.load(Relaxed) != 0 || WANT.load(Relaxed) != 0 || REC.load(Relaxed) != 0 || PICKS.load(Relaxed);
             if on && hook.is_none() {
                 hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), None, 0).ok();
             } else if let Some(h) = hook.take_if(|_| !on) {
                 let _ = UnhookWindowsHookEx(h);
             }
-            let on = MENU.load(Relaxed) != 0 || AWAY.load(Relaxed);
+            let on = MENU.load(Relaxed) != 0 || AWAY.load(Relaxed) || FRONT.load(Relaxed) || PICKS.load(Relaxed);
             if on && clicks.is_none() {
                 clicks = SetWindowsHookExW(WH_MOUSE_LL, Some(click), None, 0).ok();
             } else if let Some(h) = clicks.take_if(|_| !on) {
@@ -135,11 +173,14 @@ unsafe extern "system" fn click(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let m = MENU.load(Relaxed);
     if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
         let at = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
-        if AWAY.load(Relaxed) {
+        if AWAY.load(Relaxed) || PICKS.load(Relaxed) {
             crate::post(crate::WM_AWAY, at.x as usize, at.y as isize);
         }
         if m != 0 && WindowFromPoint(at).0 as isize != m {
             post_to(HWND(m as _), WM_CLOSE, 0);
+        }
+        if w.0 as u32 == WM_LBUTTONDOWN && FRONT.load(Relaxed) && desktop(WindowFromPoint(at)) {
+            post(WM_BAND, at.x as usize, at.y as isize);
         }
     }
     CallNextHookEx(None, code, w, l)
@@ -155,6 +196,16 @@ unsafe extern "system" fn key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let (row, bit) = (&EATEN[(vk >> 6 & 3) as usize], 1u64 << (vk & 63));
     let was = !down && row.fetch_and(!bit, Relaxed) & bit != 0;
     let rec = REC.load(Relaxed);
+    if rec == 0 && down && PICKS.load(Relaxed) {
+        if vk == VK_ESCAPE.0 as u32 {
+            post(WM_PICKS, 0, 0);
+        } else if vk == VK_DELETE.0 as u32 && FRONT.load(Relaxed) {
+            // Explorer would delete whatever was selected last under the docks
+            row.fetch_or(bit, Relaxed);
+            post(WM_PICKS, 1, 0);
+            return LRESULT(1);
+        }
+    }
     if rec != 0 && (down || was) && GetForegroundWindow().0 as isize == rec {
         note(HWND(rec as _), vk, down);
         if down {

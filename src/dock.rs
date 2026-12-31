@@ -249,6 +249,9 @@ pub struct Dock {
     pub lured: bool,
     // it just opened and belongs above the other docks
     pub raise: bool,
+    // selected on the desktop, and how much of that shows
+    pub picked: bool,
+    mark: Sp,
     // the minidock: how far it's open, its button, how much that is a pill or has a strip, and what the mouse does with it
     mini: bool,
     wide: Sp,
@@ -399,6 +402,8 @@ impl Dock {
             ready: false,
             lured: false,
             raise: false,
+            picked: false,
+            mark: z,
             mini: false,
             wide: Sp::at(WIDE),
             tile: [z; 4],
@@ -414,6 +419,28 @@ impl Dock {
             shade: true,
             track: false,
         })
+    }
+
+    // its settings are the ones from before or after something was changed
+    pub fn recall(&mut self, cx: &mut Cx) {
+        self.grab = Grab::No;
+        let d = &mut cx.cfg.d;
+        let (at, size, turned) = (d.mini_at, d.mini_size, d.mini && !self.mini);
+        d.back = d.pos;
+        self.settle(cx);
+        if turned {
+            // it has a place already
+            (cx.cfg.d.mini_at, cx.cfg.d.mini_size) = (at, size);
+        }
+        self.rescale();
+        self.settle(cx);
+        self.on = true;
+    }
+    // is any of it in there, in pixels of the screen
+    pub fn touches(&self, cx: &Cx, a: RECT) -> bool {
+        let q = self.shape(cx);
+        let ((x, y), (e, b)) = (self.to_px(q.x, q.y), self.to_px(q.right(), q.bottom()));
+        self.vis.to > 0.5 && (a.left as f32) < e && a.right as f32 > x && (a.top as f32) < b && a.bottom as f32 > y
     }
 
     // screens were added, removed or changed
@@ -2606,6 +2633,7 @@ impl Dock {
                     m.push(e("Remove Dock", "\u{E74D}", Cmd::DelDock(cx.cfg.at)));
                 }
                 m.push(e("Refresh", "\u{E72C}", Cmd::Refresh));
+                m.extend(cx.undos());
                 let (n, i) = if c.locked() { ("Unlock", "\u{E785}") } else { ("Lock", "\u{E72E}") };
                 m.push(e(n, i, Cmd::Flag(crate::Flag::Lock)));
                 if c.d.mini {
@@ -2871,6 +2899,9 @@ impl Dock {
             }
             true
         });
+
+        self.mark.to = self.picked as u8 as f32;
+        mv |= self.mark.step(dt, 28.0);
 
         // the name of an icon, or the field to rename it
         let over = match (&self.edit, &hot) {
@@ -3279,6 +3310,15 @@ impl Dock {
             }
             g.xf0();
             g.unclip();
+
+            if self.mark.x > 0.01 {
+                // around the name too
+                let a = if t < 0.5 { self.button() } else { bump.map_or(cur, |b| cur.join(&b.0)) };
+                let (k, c) = (self.mark.x.clamp(0.0, 1.0) * v, hex(desk::accent(), 1.0));
+                let a = a.grow(5.0 + (1.0 - k) * 4.0);
+                g.fill(a, round + 5.0, alpha(c, 0.14 * k));
+                g.stroke(a, round + 5.0, alpha(c, 0.95 * k), 2.0);
+            }
 
             if let Some(f) = &self.fall {
                 let n = self.unit(cx);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0
+
+### New
+- **Select docks on the desktop.** Drag a rectangle over the empty desktop to select every dock it touches. In Desktop Mode it's Windows' own rectangle that does it.
+- **Change several at once.** Right-click a selected dock, and lock, minidock, name, tabs, outline and the rest go for all of them. Remove or the Delete key takes them away, and their icons go to a dock that's left.
+- **Undo and redo.** Ctrl + Alt + Z takes back the last change to your docks or their look, also a removed dock, and Ctrl + Alt + Shift + Z brings it back. Both are in the settings and the menus too.
+
 ## 1.4.0
 
 ### New

@@ -86,6 +86,19 @@ fn list() -> Option<HWND> {
     }
 }
 
+// are there icons on the desktop, and how many are selected
+pub fn shown() -> bool {
+    list().is_some_and(|h| unsafe { IsWindowVisible(h).as_bool() })
+}
+pub fn marked() -> usize {
+    let mut n = 0;
+    if let Some(h) = list() {
+        // LVM_GETSELECTEDCOUNT
+        unsafe { SendMessageTimeoutW(h, 0x1032, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, Some(&mut n)) };
+    }
+    n
+}
+
 // the desktop's own menu, for a click beside the dock
 pub fn desk_menu(x: i32, y: i32) {
     if crate::quiet() {

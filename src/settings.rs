@@ -318,7 +318,7 @@ impl Settings {
         let (mut page, mut turn, mut scroll, mut tall, mut wheel, mut hint) = (self.page, self.turn, self.scroll, self.tall, self.wheel, self.hint);
         let (mut find, mut name, mut dock) = (std::mem::take(&mut self.find), std::mem::take(&mut self.name), self.dock);
         let me = self.win.surf.h;
-        let (upd, logo) = (cx.up.clone(), self.logo.clone());
+        let (upd, logo, can) = (cx.up.clone(), self.logo.clone(), cx.can);
         let mut out = vec![];
         let mut ch = false;
         let walls = cx.lend();
@@ -396,6 +396,17 @@ impl Settings {
             let list = if seek.is_empty() { page..page + 1 } else { 0..PAGES.len() };
             if seek.is_empty() {
                 g.text(PAGES[page].0, r(k.x, k.y, k.w, 40.0), 20.0, 600, p.text, Al::L);
+                for (i, (on, t, cmd)) in [(can.0, "\u{E7A7}", Cmd::Undo), (can.1, "\u{E7A6}", Cmd::Redo)].into_iter().enumerate() {
+                    let b = r(k.x + k.w - 68.0 + i as f32 * 36.0, k.y + 5.0, 32.0, 30.0);
+                    let key = id("undo") + i as u64 * 8;
+                    if on && k.u.click(key, b) {
+                        out.push(cmd);
+                    }
+                    let o = (on && k.u.over(b)) as u8 as f32;
+                    let (o, a) = (k.u.ease(key, o, 26.0), k.u.ease(key ^ 1, if on { 1.0 } else { 0.3 }, 20.0));
+                    g.fill(b, 8.0, alpha(p.hover, o));
+                    g.glyph(t, b, 14.0, alpha(p.text, a));
+                }
                 k.y += 46.0;
                 if !tabs.is_empty() && k.tabs(&tabs) {
                     tab = k.tab;

@@ -27,6 +27,7 @@ use menu::{Entry, Menu};
 use news::News;
 use out::Out;
 use pick::Pick;
+use serde_json::Value;
 use settings::Settings;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -62,6 +63,7 @@ pub const PICK: isize = 7;
 pub const NEWS: isize = 8;
 // what the task manager's last moments play in
 pub const OUT: isize = 9;
+const BAND: isize = 10;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_WAKE: u32 = WM_APP + 2;
@@ -74,6 +76,10 @@ pub const WM_TYPE: u32 = WM_APP + 8;
 pub const WM_COMBO: u32 = WM_APP + 9;
 // a click somewhere, while a minidock is open
 pub const WM_AWAY: u32 = WM_APP + 10;
+// the left button went down on the empty desktop, there
+pub const WM_BAND: u32 = WM_APP + 11;
+// a key for the selected docks: they aren't any more (0), or they go (1)
+pub const WM_PICKS: u32 = WM_APP + 12;
 
 const T_START: usize = 1;
 const T_WALL: usize = 2;
@@ -100,6 +106,38 @@ pub enum Flag {
     Desk,
     Mini,
     MiniHover,
+}
+
+impl Flag {
+    fn get(self, c: &Cfg) -> bool {
+        match self {
+            Flag::Title => c.d.title_on,
+            Flag::Tabs => c.d.tabs_on,
+            Flag::TabsHide => c.d.tabs_hide,
+            Flag::Fit => c.d.fit,
+            Flag::Mini => c.d.mini,
+            Flag::Outline => c.line(),
+            Flag::Labels => c.labels(),
+            Flag::Lock => c.locked(),
+            Flag::MiniHover => c.hover(),
+            Flag::Desk => c.desk,
+        }
+    }
+    // only for this dock, but for the mode
+    fn set(self, c: &mut Cfg, on: bool) {
+        match self {
+            Flag::Title => c.d.title_on = on,
+            Flag::Tabs => c.d.tabs_on = on,
+            Flag::TabsHide => c.d.tabs_hide = on,
+            Flag::Fit => c.d.fit = on,
+            Flag::Mini => c.d.mini = on,
+            Flag::Outline => c.d.line = Some(on),
+            Flag::Labels => c.d.labels = Some(on),
+            Flag::Lock => c.d.locked = Some(on),
+            Flag::MiniHover => c.d.hover = Some(on),
+            Flag::Desk => c.desk = on,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -156,6 +194,12 @@ pub enum Cmd {
     Flag(Flag),
     Mode(usize),
     Mini(usize),
+    // the same for all the selected docks
+    Many(Flag),
+    ManyMini(usize),
+    DelMany,
+    Undo,
+    Redo,
     Open(String, bool),
     Reveal(String),
     Copy(String),
@@ -192,9 +236,15 @@ pub struct Cx {
     // a menu is open
     pub busy: bool,
     pub dirty: bool,
+    // is there something to undo, and to do again
+    pub can: (bool, bool),
 }
 
 impl Cx {
+    pub fn undos(&self) -> Vec<Entry> {
+        let l = [(self.can.0, "Undo", "\u{E7A7}", Cmd::Undo), (self.can.1, "Redo", "\u{E7A6}", Cmd::Redo)];
+        l.into_iter().filter(|e| e.0).map(|(_, n, i, c)| Entry::new(n, i, c)).collect()
+    }
     // for a window that needs all the rest while it's drawn; keep() brings them back
     pub fn lend(&mut self) -> Walls {
         Walls { now: self.wall.take(), was: self.wall_was.take(), t: self.wall_t }
@@ -220,8 +270,33 @@ struct Veil {
     done: bool,
 }
 
+// the rectangle that's drawn on the desktop to select docks
+struct Band {
+    from: POINT,
+    // Explorer has icons there, and draws its own
+    own: bool,
+    held: bool,
+    surf: Option<gfx::Surf>,
+    k: anim::Sp,
+    a: gfx::R,
+    // what was selected before, with Ctrl held it stays that way
+    had: Vec<isize>,
+}
+
+// the settings as they were, and as they are
+#[derive(Default)]
+struct Past {
+    now: Value,
+    back: Vec<Value>,
+    next: Vec<Value>,
+    // until then nothing that changes is something the user did
+    hush: Option<Instant>,
+}
+
 struct App {
     cx: Cx,
+    band: Option<Band>,
+    past: Past,
     main: HWND,
     docks: Vec<Dock>,
     // the one that was used last, and the one the menu is about
@@ -267,6 +342,8 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static CUR: Cell<PCWSTR> = const { Cell::new(IDC_ARROW) };
     static AT: Cell<POINT> = const { Cell::new(POINT { x: 0, y: 0 }) };
+    // for tests, instead of the real button
+    static PRESSED: Cell<bool> = const { Cell::new(false) };
     static TYPING: Cell<bool> = const { Cell::new(false) };
     // the task manager can't be resized now
     pub static FIXED: Cell<bool> = const { Cell::new(false) };
@@ -421,7 +498,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             return LRESULT(1);
         }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_NCHITTEST if k == OUT => return LRESULT(HTTRANSPARENT as isize),
+        WM_NCHITTEST if k == OUT || k == BAND => return LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE if k == DOCK && !TYPING.get() => return LRESULT(MA_NOACTIVATE as isize),
         // the dock stays on the desktop, whatever happens to it
         WM_WINDOWPOSCHANGING if k == DOCK || k == VEIL => {
@@ -647,6 +724,219 @@ impl App {
         }
     }
 
+    // --- undo
+
+    fn still(&self) -> bool {
+        cfg::alike(&self.cx.cfg.snap(), &self.past.now)
+    }
+    fn hush(&mut self, s: f32) {
+        self.past.hush = Some(Instant::now() + Duration::from_secs_f32(s));
+    }
+    // remembers how it was before the last change
+    fn note(&mut self) {
+        let v = self.cx.cfg.snap();
+        let p = &mut self.past;
+        let quiet = p.now.is_null() || p.hush.is_some_and(|t| Instant::now() < t);
+        if !quiet && !cfg::alike(&v, &p.now) {
+            p.back.push(std::mem::take(&mut p.now));
+            if p.back.len() > 60 {
+                p.back.remove(0);
+            }
+            p.next.clear();
+        }
+        p.now = v;
+        self.cx.can = (!p.back.is_empty(), !p.next.is_empty());
+    }
+    fn undo(&mut self, back: bool) {
+        for i in 0..self.docks.len() {
+            self.cx.cfg.turn(i);
+            self.docks[i].finish(&mut self.cx, true);
+            self.docks[i].fold();
+        }
+        self.note();
+        let p = &mut self.past;
+        let (from, to) = if back { (&mut p.back, &mut p.next) } else { (&mut p.next, &mut p.back) };
+        let Some(v) = from.pop() else { return };
+        let Some(c) = self.cx.cfg.unsnap(&v) else { return };
+        to.push(std::mem::replace(&mut p.now, v));
+        self.recall(c);
+        self.hush(1.2);
+        self.past.now = self.cx.cfg.snap();
+        self.cx.can = (!self.past.back.is_empty(), !self.past.next.is_empty());
+    }
+    fn recall(&mut self, c: Cfg) {
+        let cx = &mut self.cx;
+        let ids: Vec<u64> = (0..cx.cfg.docks.len()).map(|i| cx.cfg.dock(i).id).collect();
+        cx.cfg = c;
+        let mut old: Vec<(u64, Dock)> = ids.into_iter().zip(std::mem::take(&mut self.docks)).collect();
+        for i in 0..cx.cfg.docks.len() {
+            cx.cfg.turn(i);
+            if let Some(j) = old.iter().position(|o| o.0 == cx.cfg.d.id) {
+                let mut d = old.remove(j).1;
+                d.recall(cx);
+                self.docks.push(d);
+                continue;
+            }
+            match Dock::new(cx) {
+                Ok(mut d) => {
+                    drag::accept(d.surf.h);
+                    d.enter(cx, false);
+                    self.docks.push(d);
+                }
+                Err(e) => {
+                    log(&format!("dock: {e}"));
+                    cx.cfg.save();
+                    again("a dock couldn't come back");
+                }
+            }
+        }
+        for (_, d) in old {
+            unsafe {
+                let _ = windows::Win32::System::Ole::RevokeDragDrop(d.surf.h);
+            }
+            shut(d.surf.h);
+        }
+        (self.cur, self.asked) = (0, 0);
+        self.cx.dirty = true;
+        self.sync();
+        if std::mem::replace(&mut self.desk, self.cx.cfg.desk) != self.cx.cfg.desk {
+            desk::icons(self.desk || self.hidden, true);
+            self.after(T_LIST, 1);
+        }
+        self.live = [true; 7];
+    }
+
+    // --- selecting docks
+
+    fn picks(&self) -> Vec<usize> {
+        (0..self.docks.len()).filter(|i| self.docks[*i].picked).collect()
+    }
+    fn unpick(&mut self) {
+        for d in self.docks.iter_mut().filter(|d| d.picked) {
+            (d.picked, d.on) = (false, true);
+        }
+    }
+    fn press(&mut self, at: POINT) {
+        if self.hidden || self.docks.iter().any(|d| !d.ready) {
+            return;
+        }
+        let had = if ui::held(VK_CONTROL.0) { self.picks().into_iter().map(|i| self.docks[i].surf.h.0 as isize).collect() } else { vec![] };
+        if had.is_empty() {
+            self.unpick();
+        }
+        if let Some(s) = self.band.take().and_then(|b| b.surf) {
+            shut(s.h);
+        }
+        self.band = Some(Band { from: at, own: quiet() || !desk::shown(), held: true, surf: None, k: anim::Sp::at(1.0), a: gfx::R::default(), had });
+        self.live[0] = true;
+    }
+    // below the windows of apps, and above the docks
+    fn stretch(&self) -> Result<gfx::Surf> {
+        let v = desk::screen();
+        let (w, h) = (v.right - v.left, v.bottom - v.top - 1);
+        let st = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let q = window(BAND, WS_POPUP, st, v.left, v.top, w, h, desk::progman())?;
+        let s = self.cx.g.surf(q, w as u32, h as u32, false)?;
+        unsafe {
+            let _ = SetLayeredWindowAttributes(q, COLORREF(0), 255, LWA_ALPHA);
+            let (mut at, mut over) = (GetTopWindow(None).ok(), HWND_TOP);
+            while let Some(h) = at.filter(|h| !self.docks.iter().any(|d| d.surf.h == *h)) {
+                over = if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 { h } else { HWND_TOP };
+                at = GetWindow(h, GW_HWNDNEXT).ok();
+            }
+            let _ = SetWindowPos(q, Some(over), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        Ok(s)
+    }
+    // true while it's there
+    fn banding(&mut self, dt: f32) -> bool {
+        let Some(mut b) = self.band.take() else { return false };
+        if b.held {
+            let at = mouse();
+            let key = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+            b.held = if quiet() { PRESSED.get() } else { ui::held(key.0) };
+            let far = (at.x - b.from.x).abs().max((at.y - b.from.y).abs()) > 4;
+            if b.surf.is_none() && far && b.a.w == 0.0 {
+                // with an icon in hand it's no selection
+                if !b.own && desk::marked() > 0 {
+                    return false;
+                }
+                if b.own {
+                    b.surf = self.stretch().map_err(|e| log(&format!("band: {e}"))).ok();
+                }
+            }
+            if b.a.w > 0.0 || far {
+                let q = RECT { left: at.x.min(b.from.x), top: at.y.min(b.from.y), right: at.x.max(b.from.x) + 1, bottom: at.y.max(b.from.y) + 1 };
+                let v = desk::screen();
+                b.a = gfx::r((q.left - v.left) as f32, (q.top - v.top) as f32, (q.right - q.left) as f32, (q.bottom - q.top) as f32);
+                for i in 0..self.docks.len() {
+                    self.cx.cfg.turn(i);
+                    let d = &mut self.docks[i];
+                    let on = b.had.contains(&(d.surf.h.0 as isize)) || d.touches(&self.cx, q);
+                    d.on |= on != d.picked;
+                    d.picked = on;
+                }
+            }
+        } else {
+            b.k.to = 0.0;
+            b.k.step(dt, 26.0);
+        }
+        let g = self.cx.g.clone();
+        if let Some(s) = &mut b.surf {
+            let (a, c) = (b.a.grow(-0.5), gfx::hex(desk::accent(), 1.0));
+            if s.begin(&g, 1.0).is_ok() {
+                s.pen(&g, || {
+                    g.fill(a, 4.0, gfx::alpha(c, 0.18));
+                    g.stroke(a, 4.0, gfx::alpha(c, 0.9), 1.0);
+                });
+                s.show();
+            }
+            s.fade(b.k.x.clamp(0.0, 1.0));
+        }
+        if b.held || b.surf.is_some() && b.k.x > 0.01 {
+            self.band = Some(b);
+            return true;
+        }
+        if let Some(s) = b.surf {
+            shut(s.h);
+        }
+        false
+    }
+    // the menu for all the selected docks
+    fn many(&mut self) -> Vec<Entry> {
+        let l = self.picks();
+        let e = Entry::new;
+        let c = &mut self.cx.cfg;
+        let mut all = |f: Flag| l.iter().all(|i| (c.turn(*i), f.get(c)).1);
+        let (lock, mini, hover) = (all(Flag::Lock), all(Flag::Mini), all(Flag::MiniHover));
+        let show = [("Name", Flag::Title), ("Tabs", Flag::Tabs), ("Icon Names", Flag::Labels), ("Outline", Flag::Outline), ("Fit All Items", Flag::Fit)];
+        let show: Vec<Entry> = show.into_iter().map(|(n, f)| e(n, "", Cmd::Many(f)).flip(all(f))).collect();
+        let same = |i: usize| l.iter().all(|d| c.dock(*d).mini_mode == i);
+        let mut m = vec![e("View", "\u{E7B3}", Cmd::Nothing).kids(show)];
+        m.push(if lock { e("Unlock", "\u{E785}", Cmd::Many(Flag::Lock)) } else { e("Lock", "\u{E72E}", Cmd::Many(Flag::Lock)) });
+        if mini {
+            m.push(e("Turn Into Normal Docks", "\u{E740}", Cmd::Many(Flag::Mini)));
+            let mut k: Vec<Entry> = dock::MINIS.iter().enumerate().map(|(i, n)| e(n, "", Cmd::ManyMini(i)).one(same(i))).collect();
+            k.push(Entry::line());
+            k.push(e("Open When Pointing At Them", "", Cmd::Many(Flag::MiniHover)).flip(hover));
+            m.push(e("Minidock Style", "\u{E80A}", Cmd::Nothing).kids(k));
+        } else {
+            m.push(e("Turn Into Minidocks", "\u{E73F}", Cmd::Many(Flag::Mini)));
+        }
+        m.push(Entry::line());
+        let n = m.len();
+        m.extend(self.cx.undos());
+        if m.len() > n {
+            m.push(Entry::line());
+        }
+        // one has to stay for the icons
+        let n = l.len().min(self.docks.len() - 1);
+        if n > 0 {
+            m.push(e(&if n == 1 { "Remove 1 Dock".into() } else { format!("Remove {n} Docks") }, "\u{E74D}", Cmd::DelMany).red());
+        }
+        m
+    }
+
     fn after(&self, t: usize, ms: u32) {
         unsafe {
             SetTimer(Some(self.main), t, ms, None);
@@ -671,6 +961,8 @@ impl App {
         if self.cx.cfg.tasks_on && self.cx.cfg.own_tasks {
             self.open_tasks(false);
         }
+        self.past.now = self.cx.cfg.snap();
+        self.hush(1.5);
     }
 
     // in front, or down on the desktop where it was left
@@ -837,7 +1129,7 @@ impl App {
         let cx = &mut self.cx;
         let n = cx.cfg.docks.len();
         let (title_on, tabs_on, tabs_hide, fit) = (cx.cfg.d.title_on, cx.cfg.d.tabs_on, cx.cfg.d.tabs_hide, cx.cfg.d.fit);
-        cx.cfg.docks.push(cfg::Dk { title: format!("Dock {}", n + 1), cols: 4.0, rows: 1.0, title_on, tabs_on, tabs_hide, fit, ..Default::default() });
+        cx.cfg.docks.push(cfg::Dk { title: format!("Dock {}", n + 1), cols: 4.0, rows: 1.0, title_on, tabs_on, tabs_hide, fit, id: cfg::fresh(), ..Default::default() });
         cx.cfg.turn(n);
         match Dock::new(cx) {
             Ok(mut d) => {
@@ -973,6 +1265,9 @@ impl App {
                 let _ = ClientToScreen(HWND(e.h as _), &mut p);
             }
             AT.set(POINT { x: p.x + AWAY, y: p.y });
+            if e.m == WM_LBUTTONUP {
+                PRESSED.set(false);
+            }
         }
         let cx = &mut self.cx;
         match e.k {
@@ -983,6 +1278,15 @@ impl App {
                 };
                 cx.cfg.turn(i);
                 self.cur = i;
+                if e.m == WM_RBUTTONUP && self.docks[i].picked && self.picks().len() > 1 {
+                    let m = self.many();
+                    return self.popup(m);
+                }
+                if matches!(e.m, WM_LBUTTONDOWN | WM_RBUTTONUP) && self.menu.is_none() {
+                    self.unpick();
+                }
+                let cx = &mut self.cx;
+                cx.cfg.turn(i);
                 let d = &mut self.docks[i];
                 d.on = true;
                 self.live[1] |= self.menu.is_some();
@@ -1130,6 +1434,8 @@ impl App {
             WM_LIST => self.after(T_LIST, 120),
             WM_DROP => self.after(T_LIST, 250),
             // the same keys put them away again
+            WM_HOTKEY if e.w == 2 => self.cx.out.push(Cmd::Undo),
+            WM_HOTKEY if e.w == 3 => self.cx.out.push(Cmd::Redo),
             WM_HOTKEY => match self.sets.as_ref().filter(|s| unsafe { GetForegroundWindow() } == s.win.surf.h) {
                 Some(s) => post_to(s.win.surf.h, WM_CLOSE, 0),
                 _ => self.cx.out.push(Cmd::Settings),
@@ -1145,8 +1451,13 @@ impl App {
                         n("Add Dock", "\u{E8A9}", Cmd::NewDock),
                         hide,
                         Entry::line(),
-                        n("Quit", "\u{E711}", Cmd::Quit),
                     ];
+                    let u = self.cx.undos();
+                    if !u.is_empty() {
+                        l.extend(u);
+                        l.push(Entry::line());
+                    }
+                    l.push(n("Quit", "\u{E711}", Cmd::Quit));
                     if let Some(u) = &self.cx.up.new {
                         l.insert(0, n(&format!("Update To {}", u.ver), "\u{E896}", Cmd::News(true)));
                         l.insert(1, Entry::line());
@@ -1165,6 +1476,8 @@ impl App {
             }),
             WM_DISPLAYCHANGE => {
                 self.uncover();
+                self.note();
+                self.hush(3.0);
                 for i in 0..self.docks.len() {
                     self.cx.cfg.turn(i);
                     self.docks[i].rescreen(&mut self.cx);
@@ -1177,8 +1490,18 @@ impl App {
                 self.wallpaper();
             }
             WM_WALLP => self.wallpaper(),
+            WM_BAND => {
+                PRESSED.set(true);
+                self.press(POINT { x: e.w as i32, y: e.l as i32 });
+            }
+            WM_PICKS if e.w == 0 => self.unpick(),
+            WM_PICKS => self.cx.out.push(Cmd::DelMany),
             WM_AWAY => {
                 let p = POINT { x: e.w as i32, y: e.l as i32 };
+                // with Ctrl more are added
+                if kind(p) == 0 && !ui::held(VK_CONTROL.0) {
+                    self.unpick();
+                }
                 if !ours(p) {
                     for i in 0..self.docks.len() {
                         self.cx.cfg.turn(i);
@@ -1240,7 +1563,11 @@ impl App {
                     }
                     T_QUIT if TUCKING.load(Relaxed) => self.after(T_QUIT, 100),
                     T_QUIT => unsafe { PostQuitMessage(0) },
-                    T_SAVE => self.cx.cfg.save(),
+                    T_SAVE => {
+                        self.note();
+                        self.cx.cfg.save();
+                        self.live[2] = true;
+                    }
                     T_LIST => {
                         let _ = self.cx.jobs.send(Job::List(self.owned()));
                     }
@@ -1275,8 +1602,13 @@ impl App {
                     }
                 }
                 self.cx.ents = l;
+                let still = self.still();
                 self.wanted(fresh);
                 self.sync();
+                if still {
+                    // files that came or went aren't undone here
+                    self.past.now = self.cx.cfg.snap();
+                }
                 if !self.listed {
                     self.listed = true;
                     self.begin();
@@ -1608,22 +1940,37 @@ impl App {
             Cmd::Rename(w) => d.start(cx, w),
             Cmd::ToTab(k, i) => d.to_tab(cx, &k, i),
             Cmd::Flag(f) => {
-                // only for this dock, but for the mode
-                let c = &mut cx.cfg;
-                match f {
-                    Flag::Title => c.d.title_on ^= true,
-                    Flag::Tabs => c.d.tabs_on ^= true,
-                    Flag::TabsHide => c.d.tabs_hide ^= true,
-                    Flag::Fit => c.d.fit ^= true,
-                    Flag::Mini => c.d.mini ^= true,
-                    Flag::Outline => c.d.line = Some(!c.line()),
-                    Flag::Labels => c.d.labels = Some(!c.labels()),
-                    Flag::Lock => c.d.locked = Some(!c.locked()),
-                    Flag::MiniHover => c.d.hover = Some(!c.hover()),
-                    Flag::Desk => c.desk ^= true,
+                let on = !f.get(&cx.cfg);
+                f.set(&mut cx.cfg, on);
+                self.run(Cmd::Changed);
+            }
+            Cmd::Many(f) => {
+                let l = self.picks();
+                let c = &mut self.cx.cfg;
+                let on = !l.iter().all(|i| (c.turn(*i), f.get(c)).1);
+                for i in l {
+                    c.turn(i);
+                    f.set(c, on);
                 }
                 self.run(Cmd::Changed);
             }
+            Cmd::ManyMini(m) => {
+                for i in self.picks() {
+                    self.cx.cfg.turn(i);
+                    self.cx.cfg.d.mini_mode = m;
+                }
+                self.run(Cmd::Changed);
+            }
+            Cmd::DelMany => {
+                let mut l = self.picks();
+                if l.len() == self.docks.len() {
+                    l.remove(0);
+                }
+                l.into_iter().rev().for_each(|i| self.del_dock(i));
+                self.unpick();
+            }
+            Cmd::Undo => self.undo(true),
+            Cmd::Redo => self.undo(false),
             Cmd::Mode(m) => {
                 cx.cfg.mode = m;
                 cx.dirty = true;
@@ -1666,7 +2013,7 @@ impl App {
                 cx.wall_was = None;
             }
         }
-        cx.busy = self.menu.is_some();
+        cx.busy = self.menu.is_some() || self.band.is_some();
         let (mut typing, mut seeking) = (false, false);
         for (i, d) in self.docks.iter_mut().enumerate() {
             if was[0] || d.on {
@@ -1688,7 +2035,9 @@ impl App {
         TYPING.set(typing);
         keys::state(seeking, typing);
         keys::away(self.docks.iter().any(|d| d.spread()));
+        let banding = self.banding(dt);
         let mut veiled = false;
+        keys::picks(self.docks.iter().any(|d| d.picked));
         if let Some(v) = &mut self.veil {
             v.t += dt.min(0.02);
             veiled = true;
@@ -1764,20 +2113,27 @@ impl App {
             }
         }
         self.work();
-        let on = veiled || self.live.iter().any(|l| *l) || self.docks.iter().any(|d| d.on);
+        let on = veiled || banding || self.live.iter().any(|l| *l) || self.docks.iter().any(|d| d.on);
         self.last = on.then_some(now);
         on
     }
 }
 
-// one of our windows is there, and not a dock
-fn ours(p: POINT) -> bool {
+// which of our windows is there, 0 when it's somebody else's
+fn kind(p: POINT) -> isize {
     unsafe {
         let h = WindowFromPoint(p);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        pid == std::process::id() && !matches!(GetWindowLongPtrW(h, GWLP_USERDATA), DOCK | VEIL | OUT)
+        if pid == std::process::id() {
+            GetWindowLongPtrW(h, GWLP_USERDATA)
+        } else {
+            0
+        }
     }
+}
+fn ours(p: POINT) -> bool {
+    !matches!(kind(p), 0 | DOCK | VEIL | OUT | BAND)
 }
 
 // the program's own icon
@@ -1919,6 +2275,7 @@ fn start() -> Result<()> {
         menu: None,
         busy: false,
         dirty: false,
+        can: (false, false),
     };
     let mut docks = vec![];
     for i in 0..cx.cfg.docks.len() {
@@ -1930,6 +2287,8 @@ fn start() -> Result<()> {
     let (auto, desk) = (cx.cfg.auto, cx.cfg.desk);
     let app = App {
         cx,
+        band: None,
+        past: Past::default(),
         main,
         docks,
         cur: 0,
@@ -1960,6 +2319,13 @@ fn start() -> Result<()> {
     if !quiet() {
         app.tray(NIM_ADD);
         app.hotkey();
+        keys::start();
+        unsafe {
+            // Ctrl + Alt + Z, and with Shift
+            let m = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+            let _ = RegisterHotKey(Some(main), 2, m, 0x5a);
+            let _ = RegisterHotKey(Some(main), 3, m | MOD_SHIFT, 0x5a);
+        }
     }
     let wait = if age() < 150.0 && app.cx.cfg.intro { app.cx.cfg.delay * 1000.0 } else { 150.0 };
     app.after(T_START, wait.max(10.0) as u32);

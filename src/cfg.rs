@@ -102,6 +102,8 @@ pub struct Away {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Dk {
+    // stays the same whatever else changes
+    pub id: u64,
     // where it is, in pixels of the whole desktop; None until it was placed once
     pub pos: Option<(f32, f32)>,
     // how much it shows, in icons, so another icon size keeps the rows and columns
@@ -146,6 +148,7 @@ pub struct Dk {
 impl Default for Dk {
     fn default() -> Self {
         Self {
+            id: 0,
             pos: None,
             cols: 0.0,
             rows: 0.0,
@@ -423,6 +426,38 @@ fn placed(v: &mut Value) {
     v["name_x"] = [e, 0.5, 1.0 - e][s.min(2) as usize].into();
 }
 
+// what undo leaves alone: what isn't about how things look or where they are
+const APART: [&str; 13] = ["auto", "updates", "key", "key_mod", "key_vk", "told", "seen", "own_tasks", "tasks_on", "tasks_at", "tasks_was", "tucked", "edge_at"];
+
+// a number no other dock has
+pub fn fresh() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    let last = LAST.fetch_max(now, std::sync::atomic::Ordering::Relaxed);
+    if last < now {
+        now
+    } else {
+        LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+}
+
+// is there nothing between two pictures of the settings that anybody would want to undo
+pub fn alike(a: &Value, b: &Value) -> bool {
+    let bare = |v: &Value| {
+        let mut v = v.clone();
+        for d in v.get_mut("docks").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            d.remove("tab");
+            // an open one is wherever its button wants it
+            if d.get("mini") == Some(&Value::Bool(true)) {
+                d.remove("pos");
+                d.remove("stick");
+            }
+        }
+        v
+    };
+    bare(a) == bare(b)
+}
+
 // how long docks still go back to where they were before they had to be at the edges, in seconds
 const LONG: u64 = 30 * 60;
 
@@ -457,6 +492,11 @@ impl Cfg {
             }
             d.tab = d.tab.min(d.tabs.len() - 1);
             d.mini_mode = d.mini_mode.min(2);
+        }
+        for i in 0..c.docks.len() {
+            if c.docks[i].id == 0 || c.docks[..i].iter().any(|d| d.id == c.docks[i].id) {
+                c.docks[i].id = fresh();
+            }
         }
         c.mode = c.mode.min(2);
         c.at = 0;
@@ -549,6 +589,26 @@ impl Cfg {
         if std::fs::write(&t, serde_json::to_vec_pretty(&c).unwrap()).is_ok() {
             let _ = std::fs::rename(t, p);
         }
+    }
+    // a picture of it for undo, and one put back
+    pub fn snap(&self) -> Value {
+        let mut c = self.clone();
+        c.docks[self.at] = self.d.clone();
+        let mut v = serde_json::to_value(&c).unwrap_or_default();
+        if let Some(v) = v.as_object_mut() {
+            APART.iter().for_each(|k| drop(v.remove(*k)));
+        }
+        v
+    }
+    pub fn unsnap(&self, old: &Value) -> Option<Self> {
+        let mut v = serde_json::to_value(self).ok()?;
+        for (k, x) in old.as_object()? {
+            v[k] = x.clone();
+        }
+        let mut c: Self = serde_json::from_value(v).ok()?;
+        c.d = std::mem::take(c.docks.first_mut()?);
+        c.at = 0;
+        Some(c)
     }
     pub fn style(&self) -> Value {
         let v = serde_json::to_value(self).unwrap_or_default();

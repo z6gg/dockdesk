@@ -1,6 +1,6 @@
 [package]
 name = "dockdesk"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 description = "A dock for everything on the Windows desktop"
 license = "GPL-3.0-or-later"
@@ -53,6 +53,7 @@ features = [
     "Win32_System_Variant",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Composition",
+    "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
