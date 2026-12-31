@@ -21,13 +21,15 @@ function drag($n, $ox, $oy, $dx, $dy, $end = $false) {
 }
 with { param($c) put $c plain_tasks $true; put $c plain $false }
 say start
+drag left-edge 2 300 -150 0
+drag top-edge 400 2 0 -400
 drag right 200 20 900 100
 drag down 300 18 -200 900 $true
 drag up 200 20 -900 -700
 drag search 60 70 300 200
 [U]::to(200, 960, 0.3)
 Start-Process app/DockDesk.exe; [U]::rest(1.5); shot both
-[U]::to(700, 419, 0.3); [U]::click(); [U]::rest(0.5); shot look
+[U]::to(700, 419, 0.3); [U]::click(); [U]::rest(0.5); [U]::to(1045, 323, 0.3); [U]::click(); [U]::rest(0.5); shot look
 with { param($c) put $c edge_snap $true; put $c margin 20; $c.tasks_at = @(600, 300, 740, 580) }
 say edge-start; drag edge 200 20 500 40
 with { param($c) put $c edge_snap $false; put $c locked $true; $c.tasks_at = @(1700, 300, 740, 580) }
