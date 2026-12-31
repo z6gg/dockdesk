@@ -40,6 +40,8 @@ const WIDE: f32 = 1000.0;
 pub const EXT_W: (f32, f32) = (20.0, 600.0);
 pub const EXT_H: (f32, f32) = (20.0, 300.0);
 pub const CURVE: (f32, f32) = (0.0, 120.0);
+// how far it opens before it leaves the edge
+const STAY: f32 = 0.45;
 
 #[derive(Default)]
 struct It {
@@ -781,15 +783,24 @@ impl Dock {
         if t >= 1.0 {
             return p;
         }
-        // an extension goes on behind the edge, so its corners there aren't seen until it leaves
-        let (mut b, n) = (self.button(), self.brim.x.clamp(0.0, 1.0) * (1.0 - self.loose() / 60.0).max(0.0) * (self.ext(cx)[2] + 6.0));
-        match self.nook.edge {
-            0 => (b.x, b.w) = (b.x - n, b.w + n),
-            1 => (b.y, b.h) = (b.y - n, b.h + n),
-            2 => b.w += n,
-            _ => b.h += n,
+        let (b, k) = (self.button(), self.brim.x.clamp(0.0, 1.0));
+        let mut c = b.blend(&p, t);
+        if k > 0.0 {
+            // an extension goes on behind the edge, so its corners there aren't seen until it leaves,
+            // and that's when its curves are gone
+            let n = (1.0 - self.loose() / 60.0).max(0.0) * (mix(self.ext(cx)[2], cx.cfg.radius, t) + 6.0);
+            let o = ((t - STAY) / (1.0 - STAY)).clamp(0.0, 1.0);
+            let o = o * o * (3.0 - 2.0 * o);
+            let side = |was: f32, b: f32, p: f32| mix(was, mix(b, p, o), k);
+            let (e, f) = (c.right(), c.bottom());
+            match self.nook.edge {
+                0 => (c.x, c.w) = (side(c.x, b.x - n, p.x), e - side(c.x, b.x - n, p.x)),
+                1 => (c.y, c.h) = (side(c.y, b.y - n, p.y), f - side(c.y, b.y - n, p.y)),
+                2 => c.w = side(e, b.right() + n, p.right()) - c.x,
+                _ => c.h = side(f, b.bottom() + n, p.bottom()) - c.y,
+            }
         }
-        b.blend(&p, t)
+        c
     }
     // how far the button is from the edge it belongs to
     fn loose(&self) -> f32 {
@@ -1025,7 +1036,7 @@ impl Dock {
     fn hang(&self, cx: &Cx) -> Option<[f32; 4]> {
         let (Nook { edge, a, .. }, [_, h, _, x, y]) = (self.nook, self.ext(cx));
         let y = y.min(h);
-        let k = self.brim.x.clamp(0.0, 1.0) * (1.0 - self.t() * 2.0).max(0.0) * (1.0 - self.loose() / 40.0).max(0.0);
+        let k = self.brim.x.clamp(0.0, 1.0) * (1.0 - self.t() / STAY).max(0.0) * (1.0 - self.loose() / 40.0).max(0.0);
         let at = [a.x, a.y, a.right(), a.bottom()][edge];
         (x * k > 0.5 && y * k > 0.5).then_some([at, edge as f32, x * k, y * k])
     }
@@ -3102,7 +3113,7 @@ impl Dock {
             let k = c.name_round.min(self.cap(cx));
             let up = up * late;
             // past the round corner too: at the very side the two share one straight edge
-            (r(q.x + side, cur.y - up, q.w, up + (k + round.max(14.0)).min(cur.h)), k.min(up), up.min(12.0))
+            (r(q.x + side, cur.y - up, q.w, up + (k + round.max(14.0)).min(cur.h)), mix(k.max(round), k, (up / self.cap(cx).max(1.0)).clamp(0.0, 1.0)), up.min(12.0))
         });
         g.cut.set(self.hidden(&cur));
         g.hang.set(self.hang(cx));
@@ -3140,7 +3151,7 @@ impl Dock {
             } else {
                 let all = if self.side { r(d.x + 2.0, body.y - 6.0, d.w - 4.0, body.h + 14.0) } else { r(d.x, body.y - over, d.w, body.h + over + under) };
                 if t < 1.0 {
-                    cur.grow(12.0).blend(&all, t)
+                    cur
                 } else {
                     all
                 }
@@ -3161,7 +3172,9 @@ impl Dock {
                     let (x, y) = (self.its[k].x.x - off.0, self.its[k].y.x - off.1);
                     if t < 1.0 {
                         let (sx, sy, m, on) = self.perch(small, i, keys.len());
-                        let a = if on > 0.0 { mix(on, self.seen(x, y, body, n), t) } else { self.seen(x, y, body, n) * t * t };
+                        let seen = self.seen(x, y, body, n);
+                        // one that's out of sight in the dock is gone before it gets to the side
+                        let a = if on > 0.0 { mix(on, seen, if seen < on { (t * 3.0).min(1.0) } else { t }) } else { seen * t * t };
                         self.icon(cx, k, org, dx, op * a * (1.0 - self.its[k].hide.x), &p, false, Some((sx, sy, m)));
                         continue;
                     }
@@ -3203,7 +3216,7 @@ impl Dock {
 
             g.clip(if t < 1.0 { r(cur.x, cur.y - up, cur.w, cur.h + up) } else { d });
             if t < 1.0 {
-                g.xf(side, shift.1, 1.0, 0.0, 0.0);
+                g.xf(side, shift.1 + if c.name_back == BUMP { up * (1.0 - late) } else { 0.0 }, 1.0, 0.0, 0.0);
             }
             let v = v * late;
             if self.title.x > 0.01 {
