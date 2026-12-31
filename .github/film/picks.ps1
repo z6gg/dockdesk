@@ -19,6 +19,12 @@ keys '^%z'
 [U]::to(600, 180, 0.3); [U]::down(); [U]::to(1100, 760, 0.6); [U]::up(); [U]::rest(0.4); keys '{ESC}'; shot esc
 # the first click on the desktop, from another window
 Start-Process notepad; [U]::rest(3); shot notepad
-[U]::to(130, 200, 0.3); [U]::down(); [U]::to(560, 700, 0.6); [U]::rest(0.3); shot first; [U]::up()
+[U]::to(60, 60, 0.3); [U]::down(); [U]::to(300, 1000, 0.6); [U]::rest(0.3); shot first; [U]::up()
 Get-Process notepad | Stop-Process
+# with icons on the desktop
+Start-Process app/DockDesk.exe -ArgumentList '--quit'; [U]::rest(3)
+$conf.desk = $true
+$conf | ConvertTo-Json -Depth 9 | ForEach-Object { [IO.File]::WriteAllText("$env:APPDATA\DockDesk\config.json", $_) }
+Start-Process app/DockDesk.exe; [U]::rest(6)
+[U]::to(660, 180, 0.3); [U]::down(); [U]::to(1100, 760, 0.6); [U]::rest(0.3); shot desk; [U]::up(); [U]::rest(1); shot desk2
 [U]::windows() | Out-File film/windows.txt

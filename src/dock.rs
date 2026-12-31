@@ -424,6 +424,10 @@ impl Dock {
     // its settings are the ones from before or after something was changed
     pub fn recall(&mut self, cx: &mut Cx) {
         self.grab = Grab::No;
+        // it doesn't grow for icons that come back
+        let rows = cx.cfg.d.rows;
+        self.sync(cx);
+        cx.cfg.d.rows = rows;
         let d = &mut cx.cfg.d;
         let (at, size, turned) = (d.mini_at, d.mini_size, d.mini && !self.mini);
         d.back = d.pos;

@@ -780,6 +780,7 @@ impl App {
             match Dock::new(cx) {
                 Ok(mut d) => {
                     drag::accept(d.surf.h);
+                    d.sync(cx);
                     d.enter(cx, false);
                     self.docks.push(d);
                 }
