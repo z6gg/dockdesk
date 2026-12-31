@@ -190,6 +190,11 @@ pub struct Dock {
     h: Sp,
     top: Sp,
     title: Sp,
+    // how much the name has a line of its own above, is beside the tabs, or below the icons, and the height it takes there
+    above: Sp,
+    row: Sp,
+    under: Sp,
+    base: Sp,
     // how far the name is out of the background, and how wide it is there
     out: Sp,
     name_w: Sp,
@@ -295,6 +300,9 @@ pub struct Dock {
 pub fn ext(z: f32) -> [f32; 5] {
     [0.8, 0.94, 0.34, 0.42, 0.36].map(|k| (z * k).round())
 }
+fn blend(a: R, b: R, k: f32) -> R {
+    r(mix(a.x, b.x, k), mix(a.y, b.y, k), mix(a.w, b.w, k), mix(a.h, b.h, k))
+}
 // the square in it that the icons are in
 fn inner(b: R, side: bool) -> f32 {
     let (long, deep) = if side { (b.h, b.w) } else { (b.w, b.h) };
@@ -393,6 +401,10 @@ impl Dock {
             h: z,
             top: z,
             title: z,
+            above: z,
+            row: z,
+            under: z,
+            base: z,
             out: Sp::at((cx.cfg.name_back != FULL) as u8 as f32),
             name_w: z,
             name_x: Sp::at(cx.cfg.name_x),
@@ -568,7 +580,7 @@ impl Dock {
             let (x, y) = (b.x + i.x.to - o.0, b.y + i.y.to - o.1);
             x - wide < q.right() && x + wide > q.x && y + half + if lab { LABEL / 2.0 } else { 0.0 } > q.y && y - half < q.bottom()
         };
-        let free = self.foot.to == 0.0 && self.slack(cx) < 1.0 && q.x > d.x + e && !self.view(cx).iter().any(over);
+        let free = self.foot.to + self.base.to == 0.0 && self.slack(cx) < 1.0 && q.x > d.x + e && !self.view(cx).iter().any(over);
         let (side, a) = (self.inset(cx).min(d.w * 0.3), self.area());
         let x = d.x + side + (d.w - 2.0 * side - w) * self.name_x.x;
         let y = if d.bottom() + 4.0 + h < a.bottom() { d.bottom() + 4.0 } else { all.y - h - 4.0 };
@@ -662,6 +674,7 @@ impl Dock {
     // what's behind it; one that hangs from the edge of the screen is a single piece
     fn back(&self, cx: &Cx) -> usize {
         match cx.cfg.name_back {
+            _ if self.low_name(cx) || self.in_row(cx, self.w.to) => FULL,
             b if self.rooted(cx) && (b == BUMP || self.nook.edge == 1) => FULL,
             b => b,
         }
@@ -684,9 +697,30 @@ impl Dock {
         let up = (self.cap(cx) * self.title.x * self.out.x).clamp(0.0, d.h - 1.0);
         r(d.x, d.y + up, d.w, d.h - up)
     }
+    // below the icons, when it opens down from the top edge of the screen
+    fn low_name(&self, cx: &Cx) -> bool {
+        let d = &cx.cfg.d;
+        cx.cfg.name_low && d.title_on && self.mini && d.mini_mode != FLOAT && self.nook.edge == 1
+    }
+    // beside the tabs, as long as there's room for both in a dock that wide
+    fn in_row(&self, cx: &Cx, w: f32) -> bool {
+        let d = &cx.cfg.d;
+        if !cx.cfg.name_row || !d.title_on || !d.tabs_on || self.low_name(cx) {
+            return false;
+        }
+        let all: f32 = (0..d.tabs.len()).map(|i| self.chip_wide(cx, i) + 4.0).sum();
+        all + self.name_wide(cx) + 4.0 <= w - 2.0 * self.pads(cx)
+    }
+    fn row_box(&self, cx: &Cx) -> R {
+        let (d, p, w, h) = (self.rect(), self.pads(cx), self.name_wide(cx), self.cap(cx));
+        r(d.right() - p - w, d.y + p + 6.0 + (self.chip(cx) - h) / 2.0, w, h)
+    }
     fn title_box(&self, cx: &Cx) -> R {
+        blend(self.line_box(cx), self.row_box(cx), self.row.x)
+    }
+    fn line_box(&self, cx: &Cx) -> R {
         let (d, p) = (self.rect(), self.pads(cx));
-        let y = d.y + p * (1.0 - self.out.x);
+        let y = mix(d.y + p * (1.0 - self.out.x), d.bottom() - p - self.cap(cx), self.under.x);
         if self.back(cx) == FULL {
             return r(d.x + p + 8.0, y, d.w - 2.0 * p - 16.0, self.cap(cx));
         }
@@ -696,13 +730,13 @@ impl Dock {
     }
     // the part of that the letters are in: on the full background they can be anywhere along the top
     fn title_spot(&self, cx: &Cx) -> R {
-        let q = self.title_box(cx);
+        let q = self.line_box(cx);
         if self.back(cx) != FULL {
             return q.grow(-6.0);
         }
         let all = q.w + 24.0;
         let w = (cx.g.width(&self.title_text(cx), cx.cfg.name_size, 600) + 24.0).min(all);
-        r(q.x - 12.0 + (all - w) * self.name_x.x, q.y, w, q.h)
+        blend(r(q.x - 12.0 + (all - w) * self.name_x.x, q.y, w, q.h), self.row_box(cx), self.row.x)
     }
 
     fn tabs_there(&self, cx: &Cx) -> bool {
@@ -721,11 +755,21 @@ impl Dock {
         }
     }
 
+    // how big a tab is
+    fn chip(&self, cx: &Cx) -> f32 {
+        self.px(CHIP * cx.cfg.tab_k)
+    }
+    fn chip_wide(&self, cx: &Cx, i: usize) -> f32 {
+        let k = cx.cfg.tab_k;
+        (cx.g.width(&self.chip_text(cx, i), 13.0 * k, 600) + 24.0 * k).clamp(40.0 * k, 190.0 * k)
+    }
+
     // the tabs under the name: as many beside each other as fit, but never fewer than two
     fn chip_rects(&self, cx: &Cx, w: f32) -> (Vec<R>, f32) {
         let gap = 4.0;
         let room = w - 2.0 * self.pads(cx) - 8.0;
-        let ws: Vec<f32> = (0..cx.cfg.d.tabs.len()).map(|i| (cx.g.width(&self.chip_text(cx, i), 13.0, 600) + 24.0).clamp(40.0, 190.0).min(room)).collect();
+        let ws: Vec<f32> = (0..cx.cfg.d.tabs.len()).map(|i| self.chip_wide(cx, i).min(room)).collect();
+        let tall = self.chip(cx);
         let (mut out, mut y, mut i) = (vec![], 0.0, 0);
         while i < ws.len() {
             let mut n = 1;
@@ -748,13 +792,34 @@ impl Dock {
             }
             let mut x = 4.0;
             for k in row {
-                out.push(r(x, y, k, CHIP));
+                out.push(r(x, y, k, tall));
                 x += k + gap;
             }
-            y += CHIP + gap;
+            y += tall + gap;
             i += n;
         }
         (out, y - gap)
+    }
+
+    fn base_for(&self, cx: &Cx) -> f32 {
+        if self.low_name(cx) {
+            self.cap(cx)
+        } else {
+            0.0
+        }
+    }
+    // where the name goes now
+    fn aim_name(&mut self, cx: &Cx, jump: bool) {
+        let (on, row, low) = (cx.cfg.d.title_on, self.in_row(cx, self.w.to), self.low_name(cx));
+        (self.above.to, self.row.to, self.under.to) = ((on && !row && !low) as u8 as f32, row as u8 as f32, low as u8 as f32);
+        // one that isn't there yet doesn't come from the other place
+        if jump || self.title.x < 0.01 {
+            self.row.set(self.row.to);
+            self.under.set(self.under.to);
+        }
+        if jump {
+            self.above.set(self.above.to);
+        }
     }
 
     // whole size and the height above the icons, for a number of columns and rows
@@ -770,13 +835,18 @@ impl Dock {
             w = w.max(150.0);
         }
         let mut top = 0.0;
-        if c.d.title_on {
+        let (row, base) = (self.in_row(cx, w), self.base_for(cx));
+        let above = c.d.title_on && !row && base == 0.0;
+        if above {
             top += self.cap(cx);
         }
         if self.tabs_there(cx) {
-            top += self.chip_rects(cx, w).1 + 8.0 + if c.d.title_on { 0.0 } else { 4.0 };
+            top += self.chip_rects(cx, w).1 + 8.0 + if above { 0.0 } else { 4.0 };
+        } else if row {
+            // the tabs that hide come back beside it, nothing has to move for them
+            top += self.chip(cx) + 12.0;
         }
-        (self.px(w), self.px(2.0 * p + top + rows * ch + self.foot.to), self.px(top))
+        (self.px(w), self.px(2.0 * p + top + rows * ch + self.foot.to + base), self.px(top))
     }
 
     pub fn rect(&self) -> R {
@@ -827,7 +897,7 @@ impl Dock {
         // a big icon size can ask for more than the screen has
         cx.cfg.d.cols = cx.cfg.d.cols.min((z.w - 2.0 * self.pads(cx)) / cw).max(1.0);
         let top = self.outer(cx, cx.cfg.d.cols, 1.0).2;
-        cx.cfg.d.rows = cx.cfg.d.rows.min((z.h - 2.0 * self.pads(cx) - top - self.foot.to) / ch).max(1.0);
+        cx.cfg.d.rows = cx.cfg.d.rows.min((z.h - 2.0 * self.pads(cx) - top - self.foot.to - self.base_for(cx)) / ch).max(1.0);
         let (w, h, top) = self.outer(cx, cx.cfg.d.cols, cx.cfg.d.rows);
         let (o, k, m) = (self.goal(), cx.cfg.d.stick, cx.cfg.margin);
         // with the tabs out it still grows from the edge it grew from
@@ -869,7 +939,7 @@ impl Dock {
         if self.intro.is_some() {
             return;
         }
-        (self.x.to, self.y.to, self.w.to, self.h.to, self.top.to) = (x, y, w, h, top);
+        (self.x.to, self.y.to, self.w.to, self.h.to, self.top.to, self.base.to) = (x, y, w, h, top, self.base_for(cx));
         if self.finding {
             return;
         }
@@ -1334,7 +1404,7 @@ impl Dock {
         let cols = ((room / cw + 0.02).floor() as usize).max(1);
         let (rows, cw) = (((cx.cfg.d.rows + 0.02) as usize).max(1), room / cols as f32);
         // what's left over is shared out between the rows
-        let ch = ((self.h.to - 2.0 * self.pads(cx) - self.top.to - self.foot.to) / rows as f32).max(ch);
+        let ch = ((self.h.to - 2.0 * self.pads(cx) - self.top.to - self.foot.to - self.base.to) / rows as f32).max(ch);
         if self.side {
             // what doesn't fit goes on beside it, a page at a time, so nothing moves to another place
             let (full, rest) = (n / (cols * rows), n % (cols * rows));
@@ -1365,12 +1435,12 @@ impl Dock {
     }
     fn body(&self, cx: &Cx) -> R {
         let (d, p) = (self.rect(), self.pads(cx));
-        r(d.x + p, d.y + p + self.top.x, (d.w - 2.0 * p).max(0.0), (d.h - 2.0 * p - self.top.x - self.foot.x).max(0.0))
+        r(d.x + p, d.y + p + self.top.x, (d.w - 2.0 * p).max(0.0), (d.h - 2.0 * p - self.top.x - self.foot.x - self.base.x).max(0.0))
     }
     fn slack(&self, cx: &Cx) -> f32 {
         let need = self.grid(cx, self.view(cx).len()).4;
         let p = 2.0 * self.pads(cx);
-        (need - if self.side { self.w.to - p } else { self.h.to - p - self.top.to - self.foot.to }).max(0.0)
+        (need - if self.side { self.w.to - p } else { self.h.to - p - self.top.to - self.foot.to - self.base.to }).max(0.0)
     }
 
     fn place(&mut self, cx: &Cx, jump: bool) {
@@ -1673,10 +1743,12 @@ impl Dock {
         }
         self.settle(cx);
         self.top.set(top);
+        self.base.set(self.base_for(cx));
         for s in [&mut self.x, &mut self.y, &mut self.w, &mut self.h] {
             s.set(s.to);
         }
         self.title.set(cx.cfg.d.title_on as u8 as f32);
+        self.aim_name(cx, true);
         self.tabs.set(self.tabs_there(cx) as u8 as f32);
         self.place(cx, true);
         self.vis.to = 1.0;
@@ -1873,7 +1945,7 @@ impl Dock {
                 }
                 Edit::new(&cx.cfg.d.title, cx.cfg.name_size, 600, true)
             }
-            What::Chip(i) => Edit::new(&cx.cfg.d.tabs[*i].name, 13.0, 600, true),
+            What::Chip(i) => Edit::new(&cx.cfg.d.tabs[*i].name, 13.0 * cx.cfg.tab_k, 600, true),
             What::Find => {
                 self.fold();
                 self.tip.to = 0.0;
@@ -2068,7 +2140,7 @@ impl Dock {
     fn chip_box(&self, cx: &Cx, i: usize) -> R {
         let (d, p) = (self.rect(), self.pads(cx));
         let c = &self.chips[i];
-        r(d.x + p + c.x.x, d.y + p + 2.0 + self.cap(cx) * self.title.x + 4.0 * (1.0 - self.title.x) + c.y.x, c.w.x, CHIP)
+        r(d.x + p + c.x.x, d.y + p + 2.0 + self.cap(cx) * self.above.x + 4.0 * (1.0 - self.above.x) + c.y.x, c.w.x, self.chip(cx))
     }
 
     pub fn at(&self, cx: &Cx, mx: f32, my: f32) -> Hit {
@@ -2541,7 +2613,8 @@ impl Dock {
             let end = if e & 1 != 0 { f.right() - free.x } else { free.right() - f.x } - m;
             cx.cfg.d.cols = near(k, hi, (end - 2.0 * p) / cw);
         }
-        let top = self.outer(cx, cx.cfg.d.cols, 1.0).2;
+        // and what's below the icons
+        let top = self.outer(cx, cx.cfg.d.cols, 1.0).2 + self.base_for(cx);
         if e & 10 != 0 {
             let k = (h - 2.0 * p - top) / ch;
             let hi = (hi_h - 2.0 * p - top) / ch;
@@ -2559,6 +2632,7 @@ impl Dock {
         self.w.to = w;
         self.h.to = h;
         self.top.to = top;
+        self.base.to = self.base_for(cx);
         self.x.to = if e & 1 != 0 { f.right() - w } else { f.x };
         self.y.to = if e & 2 != 0 { f.bottom() - h } else { f.y };
     }
@@ -3018,7 +3092,12 @@ impl Dock {
         if intro.is_none() {
             self.title.to = cx.cfg.d.title_on as u8 as f32;
             self.tabs.to = self.tabs_there(cx) as u8 as f32;
+            // it was taken to another edge
+            if self.base.to != self.base_for(cx) {
+                self.settle(cx);
+            }
         }
+        self.aim_name(cx, false);
         if intro.is_none_or(|i| i.kind != 0) {
             self.place(cx, false);
             let v = self.scroll.to.clamp(0.0, self.slack(cx));
@@ -3050,7 +3129,7 @@ impl Dock {
                     true => 60.0,
                     _ => 19.0,
                 };
-                for s in [&mut self.x, &mut self.y, &mut self.w, &mut self.h, &mut self.top, &mut self.foot] {
+                for s in [&mut self.x, &mut self.y, &mut self.w, &mut self.h, &mut self.top, &mut self.foot, &mut self.base] {
                     roam |= s.step(dt, k);
                 }
             }
@@ -3063,6 +3142,7 @@ impl Dock {
         }
         self.name_x.to = cx.cfg.name_x.clamp(0.0, 1.0);
         mv |= self.out.step(dt, 20.0) | self.name_w.step(dt, 40.0) | self.name_x.step(dt, 40.0);
+        mv |= self.above.step(dt, 19.0) | self.row.step(dt, 19.0) | self.under.step(dt, 19.0);
         mv |= self.title.step(dt, 20.0) | self.tabs.step(dt, 22.0) | self.scroll.step(dt, 20.0) | self.vis.step(dt, slow);
         self.bar.to = 0.0;
         if self.finding {
@@ -3595,7 +3675,7 @@ impl Dock {
                 let len = (all - cut - up).max(30.0);
                 let k = (len * all / (all + m)).max(24.0);
                 let at = up + (len - k) * (self.scroll.x / m).clamp(0.0, 1.0);
-                let q = if self.side { r(body.x + at, d.bottom() - self.foot.x - 7.0, k, 3.0) } else { r(d.right() - 7.0, body.y + at, 3.0, k) };
+                let q = if self.side { r(body.x + at, d.bottom() - self.foot.x - self.base.x - 7.0, k, 3.0) } else { r(d.right() - 7.0, body.y + at, 3.0, k) };
                 g.fill(q, 2.0, alpha(if c.acc_on { p.acc } else { p.faint }, self.bar.x.min(1.0) * v * late));
             }
             g.unclip();
@@ -3630,23 +3710,24 @@ impl Dock {
                 let k = self.tabs.x.min(1.0) * v;
                 let q0 = self.chip_box(cx, 0);
                 let (bx, by) = (q0.x - self.chips[0].x.x, q0.y - self.chips[0].y.x);
-                let pill = r(bx + self.pill.0.x, by + self.pill.1.x, self.pill.2.x, CHIP);
-                g.fill(pill, 9.0, alpha(if c.acc_on { p.acc } else { p.sel }, k));
+                let pill = r(bx + self.pill.0.x, by + self.pill.1.x, self.pill.2.x, q0.h);
+                let tk = c.tab_k;
+                g.fill(pill, 9.0 * tk, alpha(if c.acc_on { p.acc } else { p.sel }, k));
                 for i in 0..self.chips.len().min(c.d.tabs.len()) {
                     let q = self.chip_box(cx, i);
                     // how much of the pill is over this tab decides the colour of its text
-                    let on = ((q.right().min(pill.right()) - q.x.max(pill.x)) / q.w.max(1.0)).clamp(0.0, 1.0) * (1.0 - ((pill.y - q.y).abs() / CHIP).min(1.0));
-                    g.fill(q, 9.0, alpha(p.hover, self.chips[i].hov.x * k * (1.0 - on)));
+                    let on = ((q.right().min(pill.right()) - q.x.max(pill.x)) / q.w.max(1.0)).clamp(0.0, 1.0) * (1.0 - ((pill.y - q.y).abs() / q.h).min(1.0));
+                    g.fill(q, 9.0 * tk, alpha(p.hover, self.chips[i].hov.x * k * (1.0 - on)));
                     let ink = p.text;
                     let to = if c.acc_on { p.on_acc } else { ink };
                     let t = [0, 1, 2, 3].map(|j| mix(if j < 3 { ink[j] } else { p.sub[3] }, to[j], on));
-                    let e = r(q.x + 8.0, q.y, q.w - 16.0, q.h);
+                    let e = r(q.x + 8.0 * tk, q.y, q.w - 16.0 * tk, q.h);
                     match &mut edit {
                         Some((What::Chip(j), f)) if *j == i => f.draw(&g, e, Al::M, &Pal { text: t, acc: t, ..p }, dt),
-                        _ if self.chips[i].w.rest() => g.text(&c.d.tabs[i].name, e, 13.0, 600, alpha(t, k), Al::M),
+                        _ if self.chips[i].w.rest() => g.text(&c.d.tabs[i].name, e, 13.0 * tk, 600, alpha(t, k), Al::M),
                         _ => {
                             g.clip(q);
-                            g.whole(&c.d.tabs[i].name, e, 13.0, 600, alpha(t, k), Al::M);
+                            g.whole(&c.d.tabs[i].name, e, 13.0 * tk, 600, alpha(t, k), Al::M);
                             g.unclip();
                         }
                     }

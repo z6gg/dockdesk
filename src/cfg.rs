@@ -254,8 +254,28 @@ pub struct Prof {
 }
 
 // what a profile keeps
-const STYLE: [&str; 17] =
-    ["icon", "gap", "pad", "radius", "shadow", "margin", "labels", "mode", "looks", "acc_on", "acc_win", "acc", "kind", "name_size", "name_x", "name_back", "name_round"];
+const STYLE: [&str; 20] = [
+    "icon",
+    "gap",
+    "pad",
+    "radius",
+    "shadow",
+    "margin",
+    "labels",
+    "mode",
+    "looks",
+    "acc_on",
+    "acc_win",
+    "acc",
+    "kind",
+    "name_size",
+    "name_x",
+    "name_back",
+    "name_round",
+    "name_row",
+    "name_low",
+    "tab_k",
+];
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
@@ -349,6 +369,11 @@ pub struct Cfg {
     pub name_x: f32,
     pub name_back: usize,
     pub name_round: f32,
+    // beside the tabs instead of above them; and below the icons, for a minidock that opens from the top edge
+    pub name_row: bool,
+    pub name_low: bool,
+    // how big the tabs are
+    pub tab_k: f32,
 }
 
 impl Default for Cfg {
@@ -415,6 +440,9 @@ impl Default for Cfg {
             name_x: 0.5,
             name_back: 0,
             name_round: 10.0,
+            name_row: false,
+            name_low: false,
+            tab_k: 1.0,
         }
     }
 }

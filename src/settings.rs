@@ -530,6 +530,14 @@ impl Settings {
                             }
                             k.slide("Name Size", &mut c.name_size, 10.0, 30.0, 14.0, 1.0, px);
                             k.slide("Name Position", &mut c.name_x, 0.0, 1.0, 0.5, 0.01, spot);
+                            let tabs = c.d.tabs_on;
+                            k.toggle_if(
+                                "Name Beside Tabs",
+                                if tabs { "On the right, while there's room for both in one row" } else { "Needs tabs" },
+                                &mut c.name_row,
+                                tabs,
+                            );
+                            k.toggle("Name Below Icons", "For extensions and islands at the top edge of the screen", &mut c.name_low);
                             k.choose("Name Background", &["Full", "None", "Only The Name"], &mut c.name_back);
                             if c.name_back == 2 {
                                 k.slide("Name Corner Radius", &mut c.name_round, 0.0, 30.0, 10.0, 1.0, px);
@@ -539,6 +547,7 @@ impl Settings {
                             k.toggle("Tabs", "Below the name. Right click one to manage them", &mut c.d.tabs_on);
                             let on = c.d.tabs_on;
                             k.toggle_if("Auto-Hide Tabs", "They slide out when the mouse is at the dock's top edge", &mut c.d.tabs_hide, on);
+                            k.slide("Tab Size", &mut c.tab_k, 0.7, 2.0, 1.0, 0.05, pct);
                         }
                         if k.on("Icons") {
                             let mut on = c.labels();
