@@ -44,7 +44,6 @@ pub fn accent() -> u32 {
     (c & 255) << 16 | (c & 0xff00) | (c >> 16 & 255)
 }
 
-// apps are light in Windows' own settings
 // what starts with Windows is another copy, or this one where it was before
 pub fn strayed() -> bool {
     reg_str(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", "DockDesk").is_some_and(|t| t != format!("\"{}\"", exe().display()))
@@ -219,10 +218,10 @@ fn avg(px: &[u8]) -> f32 {
     }
 }
 
-// everything it takes to draw it, read on another thread
 // how many spots of the wallpaper are looked at, to know how light it is
 const GRID: (usize, usize) = (96, 54);
 
+// everything it takes to draw it, read on another thread
 pub struct Wall {
     pub sig: String,
     v: RECT,

@@ -230,7 +230,8 @@ impl Win {
             let _ = DwmExtendFrameIntoClientArea(self.surf.h, &m);
         }
     }
-    // the same glass as the docks, over the same wallpaper; or what's easy to read, over whatever is behind it. How light it is there, and the least of its own color
+    // the docks' own glass over the wallpaper, or what's easy to read over whatever is behind it.
+    // Gives how light it is there, and the least there is of its own color
     fn under(&mut self, g: &Gfx, c: &Cfg, walls: &Walls) -> (f32, f32) {
         let (w, h) = (self.surf.w as f32 / self.s, self.surf.ht as f32 / self.s);
         let rad = if unsafe { IsZoomed(self.surf.h).as_bool() } { 0.0 } else { c.bend() };

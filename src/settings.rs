@@ -414,7 +414,7 @@ impl Settings {
                     0 => {
                         let many = c.docks.len() > 1;
                         if k.on("General") {
-                            if let Some(b) = k.row("Docks", "What you switch here goes for all of them, a dock's own menu is for just that one") {
+                            if let Some(b) = k.row("Docks", "These settings are for all, a dock's own menu is for that one") {
                                 let (hit, x) = k.push("docks", b, b.right(), "New Dock");
                                 if hit {
                                     out.push(Cmd::NewDock);
@@ -442,6 +442,14 @@ impl Settings {
                                 if k.toggle("Open Minidocks When Pointing At Them", "And close them when the mouse leaves", &mut on) {
                                     c.mini_hover = on;
                                     c.all().for_each(|d| d.hover = None);
+                                }
+                                let times = |v: f32| format!("{v:.1}x");
+                                let secs = |v: f32| format!("{v:.2} s");
+                                k.slide("Opening Speed", &mut c.mini_in, 0.2, 3.0, 1.0, 0.1, times);
+                                k.slide("Closing Speed", &mut c.mini_out, 0.2, 3.0, 1.0, 0.1, times);
+                                if on {
+                                    k.slide("Wait Before Opening", &mut c.mini_soon, 0.0, 2.0, 0.1, 0.05, secs);
+                                    k.slide("Wait Before Closing", &mut c.mini_late, 0.0, 2.0, 0.35, 0.05, secs);
                                 }
                             }
                         }

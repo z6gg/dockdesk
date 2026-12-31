@@ -4,6 +4,7 @@
 
 ### New
 - **Put the name anywhere.** Settings > Dock > Name has a slider for its position now, and the name and its background follow it live. All the way at a side, its background and the dock share one straight edge.
+- **Minidocks at your speed.** Opening and closing have a speed each, and when they open by pointing at them, a waiting time each. It's in Settings > Dock.
 
 ### Better
 - **Windows look like the dock.** The settings, the task manager, menus and popups have the dock's own glass and corners now. Easy To Read brings back the old look, where less shows through.

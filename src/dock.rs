@@ -911,7 +911,14 @@ impl Dock {
             return false;
         }
         self.wait += dt;
-        if self.wait > if self.lured || !shut { 0.35 } else { 0.1 } {
+        let c = &cx.cfg;
+        let most = match shut {
+            false => c.mini_late,
+            _ if self.lured => 0.35,
+            _ => c.mini_soon,
+        };
+        // the rest of the app's animations have a speed of their own, waiting is in real seconds
+        if self.wait > most * c.speed.clamp(0.2, 4.0) {
             if shut {
                 self.widen(cx);
             } else {
@@ -921,7 +928,7 @@ impl Dock {
         true
     }
     fn stow(&mut self, cx: &Cx, dt: f32) -> bool {
-        let mut mv = self.wide.step(dt, if self.wide.to > 0.0 { 15.0 } else { 18.0 });
+        let mut mv = self.wide.step(dt, if self.wide.to > 0.0 { 15.0 * cx.cfg.mini_in } else { 18.0 * cx.cfg.mini_out });
         if !self.mini {
             return mv;
         }

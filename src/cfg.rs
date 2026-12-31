@@ -266,6 +266,11 @@ pub struct Cfg {
     pub locked: bool,
     // minidocks open when the mouse comes, and close when it leaves
     pub mini_hover: bool,
+    // how fast they open and close, and how long the mouse has to be there or gone before, in seconds
+    pub mini_in: f32,
+    pub mini_out: f32,
+    pub mini_soon: f32,
+    pub mini_late: f32,
 
     pub mode: usize,
     pub looks: [Look; 3],
@@ -335,6 +340,10 @@ impl Default for Cfg {
             margin: 14.0,
             locked: false,
             mini_hover: false,
+            mini_in: 1.0,
+            mini_out: 1.0,
+            mini_soon: 0.1,
+            mini_late: 0.35,
             mode: SOLID,
             looks: [look(SOLID), look(ACRYLIC), look(GLASS)],
             acc_on: false,
