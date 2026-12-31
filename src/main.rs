@@ -297,7 +297,7 @@ pub fn slow() -> f32 {
 }
 const AWAY: i32 = 20000;
 // frames until something new is on the screen for sure, and what was there before can go
-const STAY: u8 = 3;
+const STAY: u8 = 4;
 
 pub fn show(h: HWND, front: bool) {
     unsafe {

@@ -242,7 +242,7 @@ impl News {
         self.fly.set(from as u8 as f32);
         self.wait = if from { crate::STAY } else { 0 };
         if from {
-            w.plain = crate::STAY;
+            w.plain = crate::STAY - 2;
             w.stay(true);
             w.put(self.spot.0 - at[2] / 2, self.spot.1 - at[3] / 2);
         }
@@ -281,6 +281,8 @@ impl News {
                     self.card.to = 1.0;
                 }
                 if self.card.rest() && self.card.x == 1.0 {
+                    // its blur would darken the one below while it fades
+                    w.plain = 1;
                     w.hide();
                 }
             }
