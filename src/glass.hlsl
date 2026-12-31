@@ -9,7 +9,7 @@ cbuffer P : register(b0) {
     float4 z;  // outline, pixels per dip, its width, 1 for a color of its own
     float4 o;  // that color
     float4 t;  // a second piece grown together with it, px
-    float4 e;  // its radius, 1 when there is one, how softly they meet
+    float4 e;  // its radius, 1 when there is one, how softly they meet, 1 with the same light all around, 2 for a whole window
 };
 Texture2D soft : register(t0);
 SamplerState sm : register(s0);
@@ -55,6 +55,9 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
         sh = s.z * x * x * x;
     }
     float cov = saturate(.5 - d);
+    // Windows cuts a window's corners itself, cut twice they'd be thin
+    bool even = e.w > .5;
+    if (e.w > 1.5) cov = 1;
     if (cov <= 0) return float4(0, 0, 0, sh * m.z);
 
     float n = hash(sp.xy) - .5, a = 1;
@@ -86,9 +89,10 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
     float hl = 0;
     if (lens) {
         o1 = lerp(o1, 1, l.z * .08);
-        float f = dot(nr, l.xy);
+        // a window's corners would fall out of the line with the light from one side
+        float f = even ? 0 : dot(nr, l.xy);
         float rim = smoothstep(-2.4 * u, -.7 * u, d);
-        hl = rim * g.w * (.12 + .8 * pow(abs(f), 3)) + pow(w, 4) * g.w * (.03 + .16 * saturate(f));
+        hl = rim * g.w * (.12 + .8 * pow(even ? .7 : abs(f), 3)) + pow(w, 4) * g.w * (.03 + .16 * saturate(f));
         if (o.w > .5) {
             // something small: just a soft shine at two corners across from each other, fading along the edges
             float2 q = p / h;

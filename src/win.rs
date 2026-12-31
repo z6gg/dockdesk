@@ -234,10 +234,12 @@ impl Win {
         let k = c.look();
         self.surf.live(self.plain == 0 && live_blur(c.mode, k));
         self.plain = self.plain.saturating_sub(1);
-        // Windows rounds the corners itself, so the glass goes a bit beyond them
+        // Windows rounds the corners itself, the glass is under all of them
         let min = least(c.mode);
         if !self.want {
-            g.glass(&self.surf, r(0.0, 0.0, w, h), 8.0, c.mode, k, min, None, 1.0, 0.0);
+            g.even.set(2.0);
+            g.glass(&self.surf, r(0.0, 0.0, w, h), if unsafe { IsZoomed(self.surf.h).as_bool() } { 0.0 } else { 8.0 }, c.mode, k, min, None, 1.0, 0.0);
+            g.even.set(0.0);
         }
         let (p, inking) = self.ink.pal(c, 0.2, min, dt);
         let fading = self.vis.step(dt, 18.0);

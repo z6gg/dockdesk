@@ -362,7 +362,9 @@ impl News {
             let q = self.fit(f.w as i32, f.ht as i32, s).map(|v| v as f32 / s);
             let a = r(q[0], q[1] + if self.rise { (1.0 - k) * 14.0 } else { 0.0 }, q[2], q[3]);
             // nothing shows through, that would only be the settings' own text
+            g.even.set(1.0);
             g.glass(f, a, 8.0, c.mode, c.look(), 1.0, None, k, 0.45);
+            g.even.set(0.0);
             let (p, inking) = self.ink.pal(c, 0.2, 1.0, dt);
             let (v, sheet, logo) = (&mut self.ui, &mut self.sheet, self.logo.1.as_ref());
             v.moving |= inking;

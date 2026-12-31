@@ -10,6 +10,7 @@
 - **Screen Edges Only remembers.** Turn it off within half an hour and everything you didn't move meanwhile goes back to where it was.
 
 ### Fixed
+- **Even edges on windows.** The line around the settings and the task manager was too bright in two corners and gone in the other two.
 - **The name leaves smoothly.** Hiding it left a small bump on the dock for a moment, which then vanished at once.
 
 ## 1.3.1

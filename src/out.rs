@@ -159,7 +159,9 @@ impl Out {
         }
         let s = self.s;
         let back = Some((&self.shot, -(a.x + off.0) * s, -(a.y + off.1) * s));
+        g.even.set(1.0);
         g.glass(&self.surf, q, rad, self.mode, &self.look, 0.0, back, 1.0, 0.35);
+        g.even.set(0.0);
         self.surf.pen(g, || {
             let Some(b) = &self.pic else { return };
             let (whole, to) = (r(0.0, 0.0, a.w * s, a.h * s), r(a.x + off.0, a.y + off.1, a.w, a.h));

@@ -141,6 +141,8 @@ pub struct Gfx {
     s: Cell<f32>,
     // glass isn't drawn outside of this
     pub cut: Cell<Option<R>>,
+    // for the next glass: 1 with the same light all around, 2 when it's a whole window
+    pub even: Cell<f32>,
     _q: Option<DispatcherQueueController>,
 }
 
@@ -280,6 +282,7 @@ impl Gfx {
                 wide: Default::default(),
                 s: Cell::new(1.0),
                 cut: Cell::new(None),
+                even: Cell::new(0.0),
                 dev,
                 dc,
                 fac,
@@ -491,7 +494,7 @@ impl Gfx {
             tr * s,
             bump.is_some() as u8 as f32,
             soft * s,
-            0.0,
+            self.even.get(),
         ];
         let e = if bump.is_some() { a.join(&t) } else { a };
         let e = e.grow(if shadow > 0.0 { SHADOW } else { 2.0 });
