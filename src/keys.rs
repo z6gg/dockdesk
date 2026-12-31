@@ -3,6 +3,7 @@
 use crate::{post, post_to, WM_BAND, WM_COMBO, WM_PICKS, WM_TYPE};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
@@ -22,8 +23,8 @@ static BORN: AtomicBool = AtomicBool::new(false);
 static MENU: AtomicIsize = AtomicIsize::new(0);
 // a minidock is open, a click beside it closes it
 static AWAY: AtomicBool = AtomicBool::new(false);
-// the desktop is in front, so a click there can be the start of a selection; the mouse is only listened to while it is
-static FRONT: AtomicBool = AtomicBool::new(false);
+// no game or video fills the screen, so a click on the desktop can be the start of a selection
+static FREE: AtomicBool = AtomicBool::new(false);
 // docks are selected
 static PICKS: AtomicBool = AtomicBool::new(false);
 
@@ -80,8 +81,8 @@ pub fn picks(on: bool) {
 // starts to look out for the desktop
 pub fn start() {
     if !crate::quiet() {
-        nudge();
         look();
+        nudge();
     }
 }
 
@@ -97,20 +98,21 @@ unsafe fn desktop(h: HWND) -> bool {
 unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     look();
 }
-// another window came in front, or none: with its icons hidden the desktop can't take the focus,
-// so a click on it leaves nothing in front, which only the shell's own message tells about
-pub fn look() {
+// with its icons hidden the desktop can't take the focus: a click on it leaves nothing in front, and nobody tells about that
+unsafe fn faces() -> bool {
+    let h = GetForegroundWindow();
+    h.is_invalid() || faced(h)
+}
+fn look() {
     unsafe {
         let h = GetForegroundWindow();
-        let on = h.is_invalid() || faced(h);
-        if crate::quiet() || FRONT.swap(on, Relaxed) == on {
-            return;
-        }
-        nudge();
-        // the click that did it was over before anybody listened
-        let (mut at, key) = (POINT::default(), if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON });
-        if on && GetAsyncKeyState(key.0 as i32) < 0 && GetCursorPos(&mut at).is_ok() && desktop(WindowFromPoint(at)) {
-            post(WM_BAND, at.x as usize, at.y as isize);
+        let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+        let _ = GetWindowRect(h, &mut r);
+        let _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m);
+        let s = m.rcMonitor;
+        let free = h.is_invalid() || faced(h) || r.left > s.left || r.top > s.top || r.right < s.right || r.bottom < s.bottom;
+        if FREE.swap(free, Relaxed) != free {
+            nudge();
         }
     }
 }
@@ -167,7 +169,7 @@ fn nudge() {
             } else if let Some(h) = hook.take_if(|_| !on) {
                 let _ = UnhookWindowsHookEx(h);
             }
-            let on = MENU.load(Relaxed) != 0 || AWAY.load(Relaxed) || FRONT.load(Relaxed) || PICKS.load(Relaxed);
+            let on = MENU.load(Relaxed) != 0 || AWAY.load(Relaxed) || FREE.load(Relaxed) || PICKS.load(Relaxed);
             if on && clicks.is_none() {
                 clicks = SetWindowsHookExW(WH_MOUSE_LL, Some(click), None, 0).ok();
             } else if let Some(h) = clicks.take_if(|_| !on) {
@@ -190,9 +192,11 @@ unsafe extern "system" fn click(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if m != 0 && WindowFromPoint(at).0 as isize != m {
             post_to(HWND(m as _), WM_CLOSE, 0);
         }
-        if w.0 as u32 == WM_LBUTTONDOWN && FRONT.load(Relaxed) && desktop(WindowFromPoint(at)) {
+        if w.0 as u32 == WM_LBUTTONDOWN && desktop(WindowFromPoint(at)) {
             post(WM_BAND, at.x as usize, at.y as isize);
         }
+        // it can have filled the screen only after it came in front
+        look();
     }
     CallNextHookEx(None, code, w, l)
 }
@@ -210,7 +214,7 @@ unsafe extern "system" fn key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if rec == 0 && down && PICKS.load(Relaxed) {
         if vk == VK_ESCAPE.0 as u32 {
             post(WM_PICKS, 0, 0);
-        } else if vk == VK_DELETE.0 as u32 && FRONT.load(Relaxed) {
+        } else if vk == VK_DELETE.0 as u32 && faces() {
             // Explorer would delete whatever was selected last under the docks
             row.fetch_or(bit, Relaxed);
             post(WM_PICKS, 1, 0);
