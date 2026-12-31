@@ -2386,6 +2386,10 @@ impl App {
             if let Some((s, n)) = &mut self.old {
                 *n -= 1;
                 self.live[2] = true;
+                // the popup is on top by now, and mustn't fade away with them a second time
+                if let Some(p) = self.news.as_mut().filter(|p| *n == 2 && p.leaving()) {
+                    s.frame(cx, dt, Some(p));
+                }
                 if *n == 0 {
                     shut(s.win.surf.h);
                     self.old = None;

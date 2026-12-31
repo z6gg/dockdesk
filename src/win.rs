@@ -254,10 +254,12 @@ impl Win {
         if !self.want {
             let k = c.dressed();
             let was = walls.was.as_ref().filter(|_| walls.t < 1.0);
+            g.even.set(3.0);
             if let Some(o) = was {
                 g.glass(&self.surf, a, rad, c.mode, &k, min, Some((o, x, y)), 1.0, 0.0);
             }
             g.glass(&self.surf, a, rad, c.mode, &k, min, Some((b, x, y)), if was.is_some() { walls.t } else { 1.0 }, 0.0);
+            g.even.set(0.0);
         }
         (b.lum, min)
     }

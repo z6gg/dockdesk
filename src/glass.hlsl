@@ -77,8 +77,8 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
     }
     float cov = saturate(.5 - d);
     // Windows cuts a window's corners itself, cut twice they'd be thin
-    bool even = e.w > .5;
-    if (e.w > 1.5) cov = 1;
+    bool even = e.w > .5 && e.w < 2.5, wide = e.w > 2.5;
+    if (even && e.w > 1.5) cov = 1;
     if (cov <= 0) return float4(0, 0, 0, sh * m.z);
 
     float n = hash(sp.xy) - .5, a = 1;
@@ -112,6 +112,8 @@ float4 ps(float4 sp : SV_Position) : SV_Target {
         o1 = lerp(o1, 1, l.z * .08);
         // a window's corners would fall out of the line with the light from one side
         float f = even ? 0 : dot(nr, l.xy);
+        // long straight edges would be white from end to end, so on a window it fades along them
+        if (wide) f = dot(normalize(p / h + 1e-4), l.xy);
         float rim = smoothstep(-2.4 * u, -.7 * u, d);
         hl = rim * g.w * (.12 + .8 * pow(even ? .7 : abs(f), 3)) + pow(w, 4) * g.w * (.03 + .16 * saturate(f));
         if (o.w > .5) {

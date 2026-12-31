@@ -171,7 +171,9 @@ impl Out {
         let own = self.own.and_then(|o| Some((wall?, o.1, o.2)));
         if own.is_some() {
             // it had no shadow
+            g.even.set(3.0);
             g.glass(&self.surf, q, rad, self.mode, &self.look, 0.0, own, 1.0, 0.35 * soft(t / 0.15));
+            g.even.set(0.0);
         } else {
             let back = Some((&self.shot, -(a.x + off.0) * s, -(a.y + off.1) * s));
             g.even.set(1.0);

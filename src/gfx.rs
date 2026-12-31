@@ -119,7 +119,7 @@ pub struct Gfx {
     pub cut: Cell<Option<R>>,
     // the edge of the screen glass hangs on like a drop: where, which one, and how wide and deep it runs into it
     pub hang: Cell<Option<[f32; 4]>>,
-    // for the next glass: 1 with the same light all around, 2 when it's a whole window
+    // for the next glass: 1 with the same light all around, 2 when it's a whole window, 3 for a window with its own corners
     pub even: Cell<f32>,
     _q: Option<DispatcherQueueController>,
 }
@@ -425,7 +425,9 @@ impl Gfx {
         if k.roam && back.is_some() {
             // from above in the middle of the screen, and it turns with every bit the dock moves
             let (x, y) = (bx + (a.x + a.w / 2.0) * s - bw * 0.5, by + (a.y + a.h / 2.0) * s - bh * 0.5);
-            let t = (y * 1.2 - x * 2.6) / bh.max(1.0) * k.swing;
+            // a window is mostly in the middle, there it comes from a corner
+            let lean = if self.even.get() > 2.5 { 0.7 } else { 0.0 };
+            let t = (y * 1.2 - x * 2.6) / bh.max(1.0) * k.swing - lean;
             (lx, ly) = (t.sin(), -t.cos());
         }
         let (t, tr, soft) = bump.unwrap_or((R::default(), 0.0, 12.0));

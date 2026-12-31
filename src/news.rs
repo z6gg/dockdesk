@@ -10,11 +10,14 @@ use crate::win::{self, Win, BAR, LOGO};
 use crate::{Cmd, Cx};
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 const W: f32 = 372.0;
 const WIDE: f32 = 440.0;
 const LINE: f32 = 24.0;
+// how long the way back to the corner takes
+const BACK: f32 = 0.55;
 
 // a piece of text and where it goes: indent, y, size, weight, how bright, and with a dot before it
 struct Bit(f32, f32, f32, u16, bool, bool, String);
@@ -33,6 +36,89 @@ struct Sheet {
     out: Vec<Cmd>,
 }
 
+// on its way back it's a picture in a window that has room for the whole way. A window that moves
+// is never in step with what's drawn in it, and only goes by whole pixels
+struct Glide {
+    surf: Surf,
+    s: f32,
+    pic: ID2D1Bitmap1,
+    // where it starts and ends in there, in pixels
+    from: (f32, f32),
+    to: (f32, f32),
+    size: (f32, f32),
+    // where the window is on the wallpaper
+    off: (f32, f32),
+    // frames until the real one is under it for sure
+    end: u8,
+}
+
+// off gently, and to a stop even more so
+fn ease(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0).powf(0.75);
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+fn still(h: windows::Win32::Foundation::HWND) {
+    let on = 1i32;
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, 4);
+    }
+}
+
+// frames until it goes: the settings are gone by then, and what that took doesn't show
+const LEAVE: u8 = crate::STAY + 3;
+
+// one more frame of the way back; one that took too long doesn't make it jump
+fn way(wait: &mut u8, t: f32, from: f32, dt: f32) -> (f32, Sp) {
+    if *wait > 0 {
+        *wait -= 1;
+        return (0.0, Sp::at(from));
+    }
+    let t = (t + dt.min(0.034) / BACK).min(1.0);
+    (t, Sp::at(if t < 1.0 { from * (1.0 - ease(t)) } else { 0.0 }))
+}
+
+impl Glide {
+    fn new(cx: &Cx, w: &Win, pic: ID2D1Bitmap1, from: (i32, i32), to: (i32, i32)) -> Result<Self> {
+        let (s, at) = (w.s, w.at());
+        let far = (SHADOW * s) as i32;
+        let (x, y) = (from.0.min(to.0) - far, from.1.min(to.1) - far);
+        let (wd, ht) = ((from.0 - to.0).abs() + at[2] + 2 * far, (from.1 - to.1).abs() + at[3] + 2 * far);
+        let real = x + if crate::quiet() { crate::AWAY } else { 0 };
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST;
+        let h = crate::window(crate::OUT, WS_POPUP, ex, real, y, wd, ht, None)?;
+        still(h);
+        let v = desk::screen();
+        let d = |p: (i32, i32)| ((p.0 - x) as f32, (p.1 - y) as f32);
+        Ok(Self {
+            surf: cx.g.surf(h, wd as u32, ht as u32, false)?,
+            s,
+            pic,
+            from: d(from),
+            to: d(to),
+            size: (at[2] as f32, at[3] as f32),
+            off: ((real - v.left) as f32, (y - v.top) as f32),
+            end: 0,
+        })
+    }
+    // k: 1 in the settings, 0 at the corner
+    fn draw(&mut self, g: &Gfx, c: &Cfg, wall: &Back, k: f32, shadow: bool) {
+        if self.surf.begin(g, self.s).is_err() {
+            return;
+        }
+        let (s, rad, back) = (self.s, c.bend(), Some((wall, self.off.0, self.off.1)));
+        let a = r(mix(self.to.0, self.from.0, k) / s, mix(self.to.1, self.from.1, k) / s, self.size.0 / s, self.size.1 / s);
+        g.even.set(3.0);
+        g.glass(&self.surf, a, rad, c.mode, &c.dressed(), 0.0, back, 1.0, if shadow { 0.45 * k } else { 0.0 });
+        // it begins as it was in there
+        g.even.set(1.0);
+        g.glass(&self.surf, a, rad, c.mode, c.look(), 1.0, None, k, 0.0);
+        g.even.set(0.0);
+        self.surf.pen(g, || g.part(&self.pic, r(0.0, 0.0, self.size.0, self.size.1), a, 1.0));
+        self.surf.show();
+    }
+}
+
 pub struct News {
     // only while it isn't in the settings
     win: Option<Win>,
@@ -46,6 +132,10 @@ pub struct News {
     rise: bool,
     // on its way from the corner, 0, to the settings, 1
     fly: Sp,
+    // the way back: how much of the time is over, and from where
+    t: f32,
+    start: f32,
+    glide: Option<Glide>,
     corner: (i32, i32),
     // the middle of its place in the settings, on the screen
     spot: (i32, i32),
@@ -170,7 +260,24 @@ impl News {
     fn with(sheet: Sheet, size: (f32, f32)) -> Self {
         let ui = Ui { mx: -1.0, my: -1.0, ..Default::default() };
         let still = Sp::default();
-        Self { win: None, sheet, size, ui, ink: Ink::default(), logo: (0, None), card: still, rise: true, fly: still, corner: (0, 0), spot: (0, 0), wait: 0, over: false }
+        Self {
+            win: None,
+            sheet,
+            size,
+            ui,
+            ink: Ink::default(),
+            logo: (0, None),
+            card: still,
+            rise: true,
+            fly: still,
+            t: 0.0,
+            start: 1.0,
+            glide: None,
+            corner: (0, 0),
+            spot: (0, 0),
+            wait: 0,
+            over: false,
+        }
     }
     pub fn new(cx: &Cx) -> Self {
         let n = cx.up.new.as_ref().map_or(0, |n| n.notes.len().min(4)) as f32;
@@ -203,11 +310,21 @@ impl News {
     pub fn gone(&self) -> bool {
         self.over && self.win.is_none() && self.card.x == 0.0
     }
+    // it's on top of the settings that are closing
+    pub fn leaving(&self) -> bool {
+        self.wait > 0 && self.win.is_some()
+    }
     fn drop_win(&mut self) {
+        self.land();
         if let Some(w) = self.win.take() {
             unsafe {
                 let _ = DestroyWindow(w.surf.h);
             }
+        }
+    }
+    fn land(&mut self) {
+        if let Some(q) = self.glide.take() {
+            crate::shut(q.surf.h);
         }
     }
     pub fn event(&mut self, g: &Gfx, m: u32, w: usize, l: isize) {
@@ -240,17 +357,33 @@ impl News {
         let at = w.at();
         self.corner = (at[0], at[1]);
         self.fly.set(from as u8 as f32);
-        self.wait = if from { crate::STAY } else { 0 };
-        if from {
-            w.plain = crate::STAY - 2;
-            w.stay(true);
-            w.put(self.spot.0 - at[2] / 2, self.spot.1 - at[3] / 2);
-        }
-        let (g, sheet) = (cx.g.clone(), &mut self.sheet);
+        self.wait = if from { LEAVE } else { 0 };
+        (self.t, self.start) = (0.0, 1.0);
+        let (g, c, sheet) = (cx.g.clone(), cx.cfg.calm(), &mut self.sheet);
         let walls = cx.lend();
-        w.frame(&g, &cx.cfg.calm(), &walls, 0.016, |u, p, a| sheet.draw(u, &g, p, a));
+        if from {
+            still(w.surf.h);
+            w.stay(true);
+            let spot = (self.spot.0 - at[2] / 2, self.spot.1 - at[3] / 2);
+            if let Some(b) = walls.now.as_ref().filter(|_| !c.plain) {
+                w.want = true;
+                w.frame(&g, &c, &walls, 0.016, |u, p, a| sheet.draw(u, &g, p, a));
+                self.glide = w.pic.take().and_then(|p| Glide::new(cx, &w, p, spot, self.corner).ok());
+                if let Some(q) = &mut self.glide {
+                    q.draw(&g, &c, b, 1.0, false);
+                    crate::show(q.surf.h, false);
+                }
+            }
+            if self.glide.is_none() {
+                w.plain = crate::STAY - 2;
+                w.put(spot.0, spot.1);
+            }
+        }
+        w.frame(&g, &c, &walls, 0.016, |u, p, a| sheet.draw(u, &g, p, a));
         cx.keep(walls);
-        w.show(false);
+        if self.glide.is_none() {
+            w.show(false);
+        }
         self.win = Some(w);
         Ok(())
     }
@@ -289,7 +422,6 @@ impl News {
                 }
             }
             (Some(w), None) => {
-                self.fly.to = 0.0;
                 w.stay(false);
             }
             (None, Some(_)) => self.card.to = 1.0,
@@ -302,13 +434,23 @@ impl News {
             }
         }
         let mut mv = self.card.step(dt, 24.0);
+        let back = home.is_none() && !self.over;
+        if back && self.glide.is_some() {
+            self.glide(cx, dt);
+            cx.out.append(&mut self.sheet.out);
+            return true;
+        }
+        // called back on its way: the real one goes on from there
+        let mut handed = self.glide.is_some();
         if let Some(w) = &mut self.win {
             let was = self.fly.x;
-            if self.wait > 0 {
-                self.wait -= 1;
-                mv = true;
-            } else {
+            if !back {
+                self.wait = 0;
                 mv |= self.fly.step(dt, 15.0);
+                (self.t, self.start) = (0.0, self.fly.x);
+            } else if was > 0.0 {
+                mv = true;
+                (self.t, self.fly) = way(&mut self.wait, self.t, self.start, dt);
             }
             if was != self.fly.x || was > 0.0 {
                 let (at, k) = (w.at(), self.fly.x);
@@ -322,15 +464,49 @@ impl News {
             let walls = cx.lend();
             mv |= w.frame(&g, &cx.cfg.calm(), &walls, dt, |u, p, a| sheet.draw(u, &g, p, a));
             cx.keep(walls);
+            if std::mem::take(&mut handed) {
+                w.show(false);
+            }
             if w.gone() {
                 self.drop_win();
                 self.fly.set(0.0);
             }
             // landed isn't done yet, the one in the settings has to take over
             mv |= home.is_some();
+            self.land();
         }
         cx.out.append(&mut self.sheet.out);
         mv
+    }
+
+    // the way back to the corner, in a window of its own
+    fn glide(&mut self, cx: &mut Cx, dt: f32) {
+        let (Some(q), Some(w)) = (&mut self.glide, &mut self.win) else { return };
+        let (g, c, sheet) = (cx.g.clone(), cx.cfg.calm(), &mut self.sheet);
+        let walls = cx.lend();
+        if self.fly.x > 0.0 {
+            (self.t, self.fly) = way(&mut self.wait, self.t, self.start, dt);
+            if self.fly.x == 0.0 {
+                q.end = crate::STAY;
+            }
+            if let Some(b) = &walls.now {
+                // the one in the settings has a shadow until it's taken out there
+                q.draw(&g, &c, b, self.fly.x, self.wait <= LEAVE - 2);
+            }
+        }
+        let mut over = false;
+        if q.end > 0 {
+            w.frame(&g, &c, &walls, dt, |u, p, a| sheet.draw(u, &g, p, a));
+            if q.end == crate::STAY {
+                w.show(false);
+            }
+            q.end -= 1;
+            over = q.end == 0;
+        }
+        cx.keep(walls);
+        if over {
+            self.land();
+        }
     }
 
     // for the settings: what the mouse and the keys do is for the popup, only the bar of the settings stays theirs
