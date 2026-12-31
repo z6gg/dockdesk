@@ -1632,6 +1632,11 @@ impl App {
             typing |= d.typing();
             seeking |= d.seeking();
         }
+        if let Some(i) = self.docks.iter().position(|d| d.raise) {
+            self.docks[i].raise = false;
+            // the others go below it, in the order they're in
+            self.docks.iter().enumerate().rev().filter(|d| d.0 != i).for_each(|d| win::sink(d.1.surf.h));
+        }
         TYPING.set(typing);
         keys::state(seeking, typing);
         keys::away(self.docks.iter().any(|d| d.spread()));

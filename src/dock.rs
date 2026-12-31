@@ -235,6 +235,8 @@ pub struct Dock {
     pub ready: bool,
     // something is being dragged over it
     pub lured: bool,
+    // it just opened and belongs above the other docks
+    pub raise: bool,
     // the minidock: how far it's open, its button, how much that is a pill or has a strip, and what the mouse does with it
     mini: bool,
     wide: Sp,
@@ -349,6 +351,7 @@ impl Dock {
             drop: None,
             ready: false,
             lured: false,
+            raise: false,
             mini: false,
             wide: Sp::at(WIDE),
             tile: [z; 4],
@@ -830,7 +833,7 @@ impl Dock {
                 self.follow(cx);
                 self.settle(cx);
             }
-            self.wide.to = WIDE;
+            (self.wide.to, self.raise) = (WIDE, true);
             (self.since, self.wait, self.tip.to, self.on) = (0.0, 0.0, 0.0, true);
             self.point(cx);
         }
