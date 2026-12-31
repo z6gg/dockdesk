@@ -240,7 +240,7 @@ pub struct Dock {
     wide: Sp,
     tile: [Sp; 4],
     nook: Nook,
-    pill: Sp,
+    isle: Sp,
     brim: Sp,
     glow: Sp,
     push: Sp,
@@ -353,7 +353,7 @@ impl Dock {
             wide: Sp::at(WIDE),
             tile: [z; 4],
             nook: Nook::default(),
-            pill: z,
+            isle: z,
             brim: z,
             glow: z,
             push: z,
@@ -746,7 +746,7 @@ impl Dock {
         let o = (i.min(k - 1) as f32 - (k - 1) as f32 / 2.0) * z * 0.72;
         let more = (self.nook.q.w.max(self.nook.q.h) - z).max(1.0);
         let (kx, ky) = (((b.w - z) / more).min(1.0), ((b.h - z) / more).min(1.0));
-        let p = self.pill.x.clamp(0.0, 1.0);
+        let p = self.isle.x.clamp(0.0, 1.0);
         let on = |v: bool| v as u8 as f32;
         (x + mix(dx, o * kx, p), y + mix(dy, o * ky, p), mix(m, z * 0.56, p), mix(on(i < 9), on(i < 4), p))
     }
@@ -819,7 +819,7 @@ impl Dock {
         self.nook = self.find_nook(cx);
         let q = self.nook.q;
         self.tile = [q.x, q.y, q.w, q.h].map(Sp::at);
-        self.pill.set((cx.cfg.d.mini_mode == ISLE) as u8 as f32);
+        self.isle.set((cx.cfg.d.mini_mode == ISLE) as u8 as f32);
         self.brim.set((cx.cfg.d.mini_mode == EXT) as u8 as f32);
     }
     fn widen(&mut self, cx: &Cx) {
@@ -888,11 +888,11 @@ impl Dock {
             }
             mv |= v.step(dt, k);
         }
-        self.pill.to = (cx.cfg.d.mini_mode == ISLE) as u8 as f32;
+        self.isle.to = (cx.cfg.d.mini_mode == ISLE) as u8 as f32;
         self.brim.to = (cx.cfg.d.mini_mode == EXT) as u8 as f32;
         self.glow.to = matches!(self.hot, Hit::Mini | Hit::Rim(_)) as u8 as f32;
         self.push.to = matches!(self.grab, Grab::Tile { live: false, .. }) as u8 as f32;
-        mv | self.pill.step(dt, 19.0) | self.brim.step(dt, 19.0) | self.glow.step(dt, 26.0) | self.push.step(dt, 34.0)
+        mv | self.isle.step(dt, 19.0) | self.brim.step(dt, 19.0) | self.glow.step(dt, 26.0) | self.push.step(dt, 34.0)
     }
     // the strip of an extension; it goes into the edge as the dock opens, or while the button is away from there
     fn strip(&self) -> Option<(R, f32)> {
@@ -2956,7 +2956,7 @@ impl Dock {
         let shift = (cur.mid().0 - plate.mid().0, cur.y - plate.y);
         let round = if t < 1.0 {
             let z = cur.w.min(cur.h);
-            mix(mix(z * 0.24, z / 2.0, self.pill.x.clamp(0.0, 1.0)), round, t)
+            mix(mix(z * 0.24, z / 2.0, self.isle.x.clamp(0.0, 1.0)), round, t)
         } else {
             round
         };
