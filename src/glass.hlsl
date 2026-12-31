@@ -49,8 +49,10 @@ float shape(float2 p, float2 h, float k) {
 
 // what throws the shadow; the outline above is only right close to it
 float cast(float2 p, float2 h, float k) {
-    if (e.y < 1.5) return shape(p, h, k);
-    float d = sd(p, h, k), w = length(max(float2(d - t.z, off(p + r.xy + h)), 0)), n = 1.17 * min(t.z, t.w), m = max(n - abs(d - w), 0);
+    float d = shape(p, h, k);
+    if (e.y < 1.5) return d;
+    d = sd(p, h, k);
+    float w = length(max(float2(d - t.z, off(p + r.xy + h)), 0)), n = 1.17 * min(t.z, t.w), m = max(n - abs(d - w), 0);
     return min(d, w) - m * m / (4 * n);
 }
 

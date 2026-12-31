@@ -419,7 +419,13 @@ impl Menu {
         };
         let mut k = c.dressed();
         k.blur = k.blur.max(16.0);
-        let (p, m) = self.ink.pal(c, cx.wall.as_ref().or(self.back.as_ref()).map_or(0.2, |b| b.lum), min, dt);
+        // like in the docks, unless it's over something else that's much lighter or darker
+        let (here, wall) = (self.back.as_ref().map(|b| b.lum), cx.wall.as_ref().map(|b| b.lum));
+        let lum = match (here, wall) {
+            (Some(h), Some(w)) if (h - w).abs() < 0.25 => w,
+            _ => here.or(wall).unwrap_or(0.2),
+        };
+        let (p, m) = self.ink.pal(c, lum, min, dt);
         mv |= m;
         let rad = c.radius.min(14.0);
         let ir = (rad - PAD + 1.0).max(5.0);
