@@ -68,6 +68,7 @@ There is more:
 
 - **Text that fits your wallpaper.** It's dark on a light one and light on a dark one.
 - **Several docks**, with tabs, a name and groups of icons inside them.
+- **Select several docks** with a rectangle on the desktop and change or remove them together. Ctrl + Alt + Z takes back your last change.
 - **Minidock** turns a dock into one small button that opens when you click it: floating, extending from an edge of the screen, or as an island.
 - **Desktop Mode** leaves your icons on the desktop and only puts the ones you choose into a dock.
 - **A small task manager** that stays on the desktop, or the one from Windows if you prefer it.
