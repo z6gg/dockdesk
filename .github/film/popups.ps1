@@ -40,7 +40,7 @@ foreach ($k in 0..5) {
 }
 [U]::windows() | Set-Content film/w2.txt
 foreach ($t in 1, 2) {
-    with { param($c) put $c plain $true; put $c plain_as $t; $c.seen = '1.1.0'; put $c kind 0 }
+    with { param($c) put $c plain $true; put $c plain_tasks $true; put $c plain_as $t; $c.seen = '1.1.0'; put $c kind 0 }
     Start-Sleep 4; shot "plain$t-corner"
     sets; [U]::rest(1.8); shot "plain$t-inside"; [U]::key(0x1b); [U]::rest(0.6)
     [U]::to(700, 419, 0.3); [U]::click(); [U]::rest(0.5); shot "plain$t-look"

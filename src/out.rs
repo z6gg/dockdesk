@@ -56,7 +56,7 @@ impl Out {
         // a line short of the screen, or Windows takes it for a fullscreen app
         let (w, h) = (m.right.max(at[0] + at[2] + far) - x, m.bottom.max(at[1] + at[3] + far) - y - 1);
         let shot = desk::shot(&cx.g, at[0], at[1], at[2], at[3])?;
-        let c = cx.cfg.calm();
+        let c = cx.cfg.calm_tasks();
         // the colors are in the picture already
         let look = Look { opacity: 0.0, blur: 120.0, sat: 1.0, bright: 1.0, tint: 0.0, frost: 0.0, refract: 0.0, disp: 0.0, roam: false, ..c.look().clone() };
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;

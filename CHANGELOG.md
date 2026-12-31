@@ -4,6 +4,8 @@
 
 ### Better
 - **Text you can read on any wallpaper.** Every name, tab and title in a dock turns dark or light for what's right behind it, and glides from one to the other. Before, the whole dock had one color.
+- **The task manager moves like a dock.** Drag it by any empty spot. It glides back when it's partly off the screen, and Screen Edges Only and Lock In Place work for it too.
+- **Easy to read, one by one.** The settings and the task manager have a switch each, in Settings > Appearance > Colors.
 
 ## 1.3.0
 

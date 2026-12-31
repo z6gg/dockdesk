@@ -193,6 +193,8 @@ impl Win {
             }
             WM_RBUTTONUP => u.right = true,
             WM_MOUSEWHEEL => u.wheel += (w >> 16 & 0xffff) as i16 as f32 / 120.0,
+            // another window took the mouse in the middle of it
+            WM_CAPTURECHANGED if unsafe { GetCapture() } != self.surf.h => u.down = false,
             WM_MOUSELEAVE => {
                 self.track = false;
                 if !u.down {
@@ -207,10 +209,6 @@ impl Win {
                 self.s = (w & 0xffff) as f32 / 96.0;
                 if self.logo.is_some() {
                     self.logo = crate::desk::logo(g, (LOGO * self.s).round() as i32);
-                }
-                unsafe {
-                    let r = *(l as *const RECT);
-                    let _ = SetWindowPos(self.surf.h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
             }
             _ => {}

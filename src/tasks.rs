@@ -1,4 +1,6 @@
+use crate::anim::Sp;
 use crate::desk::Msg;
+use crate::dock::{self, monitor};
 use crate::gfx::*;
 use crate::menu::Entry;
 use crate::procs::{self, Proc, Snap};
@@ -51,6 +53,14 @@ pub struct Tasks {
     scroll: f32,
     // the scroll as it's drawn
     sy: f32,
+    // where it is on the screen and where it goes, in pixels, and where the window was put last
+    x: Sp,
+    y: Sp,
+    last: Option<(i32, i32)>,
+    // where it's held
+    hand: Option<(f32, f32)>,
+    // Windows has it, by one of its edges
+    pub sizing: bool,
 }
 
 impl Drop for Tasks {
@@ -87,6 +97,11 @@ impl Tasks {
             find: String::new(),
             scroll: 0.0,
             sy: 0.0,
+            x: Sp::default(),
+            y: Sp::default(),
+            last: None,
+            hand: None,
+            sizing: false,
         })
     }
 
@@ -175,9 +190,73 @@ impl Tasks {
         out
     }
 
+    // its place and size on the screen
+    pub fn at(&self) -> [i32; 4] {
+        let mut a = self.win.at();
+        if crate::quiet() {
+            a[0] += crate::AWAY;
+        }
+        a
+    }
+
+    // it moves as a dock does: after the mouse, and back when it's partly off the screen
+    fn place(&mut self, cx: &mut Cx, dt: f32) -> bool {
+        crate::FIXED.set(cx.cfg.locked || !cx.cfg.sizing);
+        let at = self.at();
+        if self.hand.is_none() && self.last != Some((at[0], at[1])) {
+            self.x.set(at[0] as f32);
+            self.y.set(at[1] as f32);
+        }
+        if self.sizing {
+            self.last = Some((at[0], at[1]));
+            return false;
+        }
+        if !self.win.ui.down {
+            self.hand = None;
+        }
+        let (s, w, h) = (self.win.s, at[2] as f32, at[3] as f32);
+        let (mut x, mut y) = (self.x.to, self.y.to);
+        let mut on = (x + w / 2.0, y + h / 2.0);
+        if let Some((ox, oy)) = self.hand {
+            let m = crate::mouse();
+            on = (m.x as f32, m.y as f32);
+            (x, y) = (on.0 - ox * s, on.1 - oy * s);
+        }
+        let z = monitor(on.0, on.1, true);
+        // what may be outside
+        let (ow, oh) = if self.hand.is_some() { (w - 40.0 * s, h - 40.0 * s) } else { (0.0, 0.0) };
+        x = x.min(z.right as f32 - w + ow).max(z.left as f32 - ow);
+        y = y.min(z.bottom as f32 - h + oh).max(z.top as f32 - oh);
+        if cx.cfg.edge_snap {
+            let (a, m) = (dock::work(on.0, on.1), cx.cfg.margin * s);
+            let a = r(a.left as f32, a.top as f32, (a.right - a.left) as f32, (a.bottom - a.top) as f32);
+            (x, y, _) = dock::nearest(a, m, x, y, w, h);
+        }
+        (self.x.to, self.y.to) = (x.round(), y.round());
+        if self.last.is_none() {
+            self.x.set(self.x.to);
+            self.y.set(self.y.to);
+        }
+        let k = if self.hand.is_some() { 60.0 } else { 19.0 };
+        let mv = self.x.step(dt, k) | self.y.step(dt, k) | self.hand.is_some();
+        let to = (self.x.x.round() as i32, self.y.x.round() as i32);
+        if to != (at[0], at[1]) {
+            self.win.put(to.0, to.1);
+        }
+        self.last = Some(to);
+        let at = [to.0, to.1, at[2], at[3]];
+        if !mv && cx.cfg.tasks_at != Some(at) {
+            cx.cfg.tasks_at = Some(at);
+            cx.dirty = true;
+        }
+        mv
+    }
+
     pub fn frame(&mut self, cx: &mut Cx, dt: f32) -> bool {
+        let going = !self.win.want && self.place(cx, dt);
+        let mut grip = None;
         let g = cx.g.clone();
-        let c = cx.cfg.calm();
+        let c = cx.cfg.calm_tasks();
         let lines = self.lines();
         let (mut sel, mut sort, mut down, mut find, mut scroll) = (self.sel.clone(), self.sort, self.down, self.find.clone(), self.scroll);
         let mut open = std::mem::take(&mut self.open);
@@ -206,7 +285,8 @@ impl Tasks {
             let names = x;
 
             let totals = [snap.cpu, snap.mem, snap.disk, snap.gpu];
-            u.field(&g, p, id("find"), r(14.0, a.y + 10.0, (names - 34.0).min(300.0), 34.0), &mut find, "Search");
+            let field = r(14.0, a.y + 10.0, (names - 34.0).min(300.0), 34.0);
+            u.field(&g, p, id("find"), field, &mut find, "Search");
             for i in cols {
                 let b = r(xs[*i], a.y + 4.0, cw(*i), HEAD - 8.0);
                 let key = id("col") + *i as u64 * 4;
@@ -353,7 +433,15 @@ impl Tasks {
             if u.button(&g, p, id("end"), r(f.right() - 114.0, f.y + 8.0, 100.0, 32.0), "End Task", can) {
                 out.push(Cmd::Kill(l.unwrap().pids.clone()));
             }
+            // by any empty spot, like a dock
+            let rows = r(0.0, v.y, v.w, (tall - 4.0 - sy).min(v.h));
+            if u.hit && u.act == 0 && !u.over(field) && !u.over(rows) {
+                grip = Some((u.mx, u.my));
+            }
         });
+        if grip.is_some() && !cx.cfg.locked {
+            self.hand = grip;
+        }
         if let Some(i) = menu {
             let l = &lines[i];
             let e = Entry::new;
@@ -378,6 +466,6 @@ impl Tasks {
         (self.sel, self.sort, self.down, self.find, self.scroll, self.open) = (sel, sort, down, find, scroll, open);
         self.sy = seen;
         cx.out.extend(out);
-        mv
+        mv || going || self.hand.is_some()
     }
 }

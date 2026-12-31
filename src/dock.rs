@@ -288,6 +288,27 @@ pub fn monitor(px: f32, py: f32, all: bool) -> RECT {
     }
 }
 
+// the nearest edge of an area, and as far along it as something that big can be; which edges those are
+pub fn nearest(a: R, m: f32, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, u8) {
+    let (l, t) = (a.x + m, a.y + m);
+    let (e, b) = ((a.right() - m - w).max(l), (a.bottom() - m - h).max(t));
+    let far = [x - l, y - t, e - x, b - y];
+    let i = (0..4).min_by(|i, j| far[*i].total_cmp(&far[*j])).unwrap();
+    let (x, y) = match i {
+        0 => (l, y.clamp(t, b)),
+        1 => (x.clamp(l, e), t),
+        2 => (e, y.clamp(t, b)),
+        _ => (x.clamp(l, e), b),
+    };
+    let mut k = 1 << i;
+    if i % 2 == 1 {
+        k |= if x <= l { 1 } else { (x >= e) as u8 * 4 };
+    } else {
+        k |= if y <= t { 2 } else { (y >= b) as u8 * 8 };
+    }
+    (x, y, k)
+}
+
 impl Dock {
     pub fn new(cx: &Cx) -> Result<Self> {
         let v = desk::screen();
@@ -2072,26 +2093,8 @@ impl Dock {
         self.home = 1.6;
     }
 
-    // the nearest edge of the screen, and as far along it as the dock can be; which edges those are
     fn edge(&self, cx: &Cx, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, u8) {
-        let (a, m) = (self.area(), cx.cfg.margin);
-        let (l, t) = (a.x + m, a.y + m);
-        let (e, b) = ((a.right() - m - w).max(l), (a.bottom() - m - h).max(t));
-        let far = [x - l, y - t, e - x, b - y];
-        let i = (0..4).min_by(|i, j| far[*i].total_cmp(&far[*j])).unwrap();
-        let (x, y) = match i {
-            0 => (l, y.clamp(t, b)),
-            1 => (x.clamp(l, e), t),
-            2 => (e, y.clamp(t, b)),
-            _ => (x.clamp(l, e), b),
-        };
-        let mut k = 1 << i;
-        if i % 2 == 1 {
-            k |= if x <= l { 1 } else { (x >= e) as u8 * 4 };
-        } else {
-            k |= if y <= t { 2 } else { (y >= b) as u8 * 8 };
-        }
-        (x, y, k)
+        nearest(self.area(), cx.cfg.margin, x, y, w, h)
     }
 
     fn carry(&mut self, cx: &mut Cx, x: f32, y: f32) {

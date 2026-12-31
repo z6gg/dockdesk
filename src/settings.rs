@@ -476,7 +476,9 @@ impl Settings {
                             k.toggle_if("Scroll Sideways With A Single Row", "Docks with more rows scroll up and down", &mut c.side_one, on);
                         }
                         if k.on("Place") {
-                            if k.toggle("Screen Edges Only", "Docks can't be anywhere but at the top, left, right or bottom", &mut c.edge_snap) && !c.edge_snap {
+                            if k.toggle("Screen Edges Only", "Docks and the task manager can't be anywhere but at the top, left, right or bottom", &mut c.edge_snap)
+                                && !c.edge_snap
+                            {
                                 c.d.stick = 0;
                                 c.docks.iter_mut().for_each(|d| d.stick = 0);
                             }
@@ -530,9 +532,10 @@ impl Settings {
                             }
                         }
                         if k.on("Colors") {
-                            let t = "The settings, the task manager, menus and popups get plain colors instead of the dock's";
-                            k.toggle("Easy To Read Windows And Menus", t, &mut c.plain);
-                            if c.plain {
+                            let t = "The settings, menus and popups get plain colors instead of the dock's";
+                            k.toggle("Easy To Read Settings", t, &mut c.plain);
+                            k.toggle("Easy To Read Task Manager", "The same for the task manager", &mut c.plain_tasks);
+                            if c.plain || c.plain_tasks {
                                 k.choose("Their Colors", &["Like Windows", "Dark", "Light"], &mut c.plain_as);
                             }
                             k.toggle("Use A Secondary Color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);

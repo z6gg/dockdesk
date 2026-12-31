@@ -278,8 +278,9 @@ pub struct Cfg {
     pub acc_win: bool,
     pub acc: u32,
 
-    // windows, menus and popups in plain colors instead of the dock's: 0 as Windows is, 1 dark, 2 light
+    // the settings, menus and popups, and the task manager, in plain colors instead of the dock's: 0 as Windows is, 1 dark, 2 light
     pub plain: bool,
+    pub plain_tasks: bool,
     pub plain_as: usize,
 
     pub key: String,
@@ -341,6 +342,7 @@ impl Default for Cfg {
             acc_win: true,
             acc: 0x4c8dff,
             plain: false,
+            plain_tasks: false,
             plain_as: 0,
             key: String::new(),
             key_mod: 0,
@@ -401,6 +403,10 @@ impl Cfg {
         if let Some((d, _)) = v.as_ref().and_then(older) {
             c.docks = vec![d];
             c.looks[GLASS].line = false;
+        }
+        // it was one switch for both
+        if v.as_ref().is_some_and(|v| v.get("plain_tasks").is_none()) {
+            c.plain_tasks = c.plain;
         }
         if c.docks.is_empty() {
             c.docks.push(Dk::default());
@@ -495,8 +501,14 @@ impl Cfg {
     }
     // what everything but the docks wears: the same as they do, or something plain that's easy to read
     pub fn calm(&self) -> Self {
+        self.eased(self.plain)
+    }
+    pub fn calm_tasks(&self) -> Self {
+        self.eased(self.plain_tasks)
+    }
+    fn eased(&self, on: bool) -> Self {
         let mut c = self.clone();
-        if c.plain {
+        if on {
             let light = if c.plain_as == 0 { crate::desk::light() } else { c.plain_as == 2 };
             let (color, line_c) = if light { (0xf7f7f9, 0x000000) } else { (0x1f1f23, 0xffffff) };
             (c.mode, c.radius) = (SOLID, 10.0);

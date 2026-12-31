@@ -72,7 +72,7 @@ There is more:
 - **Desktop Mode** leaves your icons on the desktop and only puts the ones you choose into a dock.
 - **A small task manager** that stays on the desktop, or the one from Windows if you prefer it.
 - **Six ways to appear** when Windows starts, and the task manager closes the same way.
-- **Easy to read** if you want it: plain dark or light colors for every window, menu and popup, whatever the docks look like.
+- **Easy to read** if you want it: plain dark or light colors for the settings, menus and popups, for the task manager, or for both.
 - **A shortcut** of your choice for the settings, from anywhere.
 - **Light on your PC.** One small program without a browser inside, see [the numbers](#light-on-your-pc).
 

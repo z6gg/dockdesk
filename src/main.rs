@@ -254,6 +254,8 @@ thread_local! {
     static CUR: Cell<PCWSTR> = const { Cell::new(IDC_ARROW) };
     static AT: Cell<POINT> = const { Cell::new(POINT { x: 0, y: 0 }) };
     static TYPING: Cell<bool> = const { Cell::new(false) };
+    // the task manager can't be resized now
+    pub static FIXED: Cell<bool> = const { Cell::new(false) };
     // set while the dock itself hides its window
     pub static LEAVING: Cell<bool> = const { Cell::new(false) };
     // things with a message loop of their own, run when nothing is borrowed
@@ -450,7 +452,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let s = GetDpiForWindow(h) as f32 / 96.0;
             let (x, y) = ((l.0 & 0xffff) as i16 as i32 - r.left, (l.0 >> 16 & 0xffff) as i16 as i32 - r.top);
             let (w, ht, e) = (r.right - r.left, r.bottom - r.top, (6.0 * s) as i32);
-            if !IsZoomed(h).as_bool() && k != NEWS {
+            if !IsZoomed(h).as_bool() && k != NEWS && !(k == TASKS && FIXED.get()) {
                 let (a, b, c, d) = (x < e, y < e, x >= w - e, y >= ht - e);
                 let t = match (a, b, c, d) {
                     (true, true, ..) => HTTOPLEFT,
@@ -467,7 +469,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return LRESULT(t as isize);
                 }
             }
-            let bar = y < (win::BAR * s) as i32 && x < w - (if k == TASKS || k == NEWS { win::ONE } else { win::BTNS } * s) as i32;
+            // the task manager is moved like a dock, by itself
+            let bar = k != TASKS && y < (win::BAR * s) as i32 && x < w - (if k == NEWS { win::ONE } else { win::BTNS } * s) as i32;
             return LRESULT(if bar { HTCAPTION } else { HTCLIENT } as isize);
         }
         WM_NCACTIVATE if framed => return DefWindowProcW(h, m, w, LPARAM(-1)),
@@ -476,9 +479,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (440.0 * s) as i32, y: (340.0 * s) as i32 };
             return LRESULT(0);
         }
+        // no bigger than the screen has room for
+        WM_SIZING if k == TASKS && !quiet() => {
+            let r = &mut *(l.0 as *mut RECT);
+            let mut q = RECT::default();
+            let _ = GetWindowRect(h, &mut q);
+            let m = dock::monitor((q.left + q.right) as f32 / 2.0, (q.top + q.bottom) as f32 / 2.0, true);
+            *r = RECT { left: r.left.max(m.left), top: r.top.max(m.top), right: r.right.min(m.right), bottom: r.bottom.min(m.bottom) };
+            return LRESULT(1);
+        }
         // Windows holds the thread while a window is moved or resized: a timer keeps it drawing
         WM_ENTERSIZEMOVE => {
             SetTimer(Some(h), T_MODAL, 10, None);
+            push();
         }
         WM_EXITSIZEMOVE => {
             let _ = KillTimer(Some(h), T_MODAL);
@@ -498,6 +511,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_DPICHANGED => {
             push();
             pump();
+            if framed {
+                let r = *(l.0 as *const RECT);
+                let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             return LRESULT(0);
         }
         // Windows is shutting down: when this doesn't start with it, nobody would bring the icons back
@@ -1019,7 +1036,7 @@ impl App {
             TASKS => {
                 if e.m == WM_CLOSE {
                     if let Some(t) = self.tasks.take() {
-                        cx.cfg.tasks_at = Some(t.win.at());
+                        cx.cfg.tasks_at = Some(t.at());
                         cx.cfg.tasks_on = false;
                         cx.dirty = true;
                         let h = t.win.surf.h;
@@ -1041,9 +1058,8 @@ impl App {
                     }
                     t.win.event(&cx.g, e.m, e.w, e.l);
                     self.live[3] = true;
-                    if e.m == WM_EXITSIZEMOVE {
-                        cx.cfg.tasks_at = Some(t.win.at());
-                        cx.dirty = true;
+                    if e.m == WM_ENTERSIZEMOVE || e.m == WM_EXITSIZEMOVE {
+                        t.sizing = e.m == WM_ENTERSIZEMOVE;
                     }
                     if e.m == WM_ACTIVATE && e.w & 0xffff == 0 && !quiet() {
                         // not for a menu or another window of ours
@@ -1139,7 +1155,7 @@ impl App {
                     self.cx.cfg.turn(i);
                     self.docks[i].rescreen(&mut self.cx);
                 }
-                self.live[0] = true;
+                (self.live[0], self.live[3]) = (true, true);
                 self.after(T_WALL, 300);
             }
             WM_SETTINGCHANGE => {

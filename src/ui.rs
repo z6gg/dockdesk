@@ -38,7 +38,7 @@ impl Ink {
     pub fn pal(&mut self, c: &Cfg, behind: f32, min: f32, dt: f32) -> (Pal, bool) {
         let l = shine(c, behind, min);
         // not back and forth around the middle
-        self.k.to = (l > if self.k.to > 0.5 { 0.47 } else { 0.53 }) as u8 as f32;
+        self.k.to = (l > if self.k.to > 0.5 { 0.48 } else { 0.53 }) as u8 as f32;
         if !self.on {
             self.on = true;
             self.k.set(self.k.to);
@@ -94,8 +94,8 @@ impl Tones {
         let new = !all.contains_key(&key);
         let k = all.entry(key).or_default();
         // like the others unless that's hard to read, so it doesn't get patchy; and not back and forth
-        let edge = if self.main.get() > 0.5 { 0.42 } else { 0.58 };
-        let edge = if new { edge } else { edge + if k.to > 0.5 { -0.03 } else { 0.03 } };
+        let edge = if self.main.get() > 0.5 { 0.45 } else { 0.57 };
+        let edge = if new { edge } else { edge + if k.to > 0.5 { -0.02 } else { 0.02 } };
         k.to = (l > edge) as u8 as f32;
         if new {
             k.set(k.to);
