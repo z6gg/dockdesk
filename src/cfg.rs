@@ -132,6 +132,8 @@ pub struct Dk {
     pub mini: bool,
     pub mini_mode: usize,
     pub mini_size: f32,
+    // the icons on the button: as many as fit, 2 by 2, or 3 by 3
+    pub mini_grid: usize,
     // the island along the edge and away from it, 0 for as big as its icons need
     pub isle_w: f32,
     pub isle_h: f32,
@@ -170,6 +172,7 @@ impl Default for Dk {
             mini: false,
             mini_mode: 0,
             mini_size: 0.0,
+            mini_grid: 0,
             isle_w: 0.0,
             isle_h: 0.0,
             ext_w: 0.0,
@@ -492,6 +495,7 @@ impl Cfg {
             }
             d.tab = d.tab.min(d.tabs.len() - 1);
             d.mini_mode = d.mini_mode.min(2);
+            d.mini_grid = d.mini_grid.min(2);
         }
         for i in 0..c.docks.len() {
             if c.docks[i].id == 0 || c.docks[..i].iter().any(|d| d.id == c.docks[i].id) {

@@ -261,6 +261,8 @@ pub struct Dock {
     brim: Sp,
     // how big an island's icons are when it has room for them
     unit_isle: f32,
+    // 0 with 2 by 2 icons on the button, 1 with 3 by 3
+    grid: Sp,
     glow: Sp,
     push: Sp,
     // since it was opened, until it opens or closes by itself, and of its entrance
@@ -274,6 +276,11 @@ pub struct Dock {
 // an extension of a size: its width, its height, its corners, and how wide and deep its curves are
 pub fn ext(z: f32) -> [f32; 5] {
     [0.8, 0.94, 0.34, 0.42, 0.36].map(|k| (z * k).round())
+}
+// the square in it that the icons are in
+fn inner(b: R, side: bool) -> f32 {
+    let (long, deep) = if side { (b.h, b.w) } else { (b.w, b.h) };
+    (long * 0.8).min(deep * 0.68)
 }
 // how long an island is for that many icons of a size
 pub fn isle(z: f32, n: f32) -> f32 {
@@ -411,6 +418,7 @@ impl Dock {
             isle: z,
             brim: z,
             unit_isle: 0.0,
+            grid: z,
             glow: z,
             push: z,
             since: 9.0,
@@ -847,7 +855,7 @@ impl Dock {
         let (b, k) = (self.button(), self.brim.x.clamp(0.0, 1.0));
         let side = self.nook.edge % 2 == 0;
         let (long, deep) = if side { (b.h, b.w) } else { (b.w, b.h) };
-        let (z, o) = ((long * 0.8).min(deep * 0.68), deep / 2.0 - (long / 2.0).min(deep / 2.0));
+        let (z, o) = (inner(b, side), deep / 2.0 - (long / 2.0).min(deep / 2.0));
         let (x, y) = b.mid();
         let (x, y) = match self.nook.edge {
             0 => (x + o, y),
@@ -882,11 +890,21 @@ impl Dock {
         let group = self.open.as_ref().is_some_and(|o| self.panel(cx, &o.key).0.has(x, y));
         group || self.reach(cx).join(&self.rect()).has(x, y)
     }
+    // 3 by 3 once each of them is big enough to tell what it is
+    fn dense(&self, cx: &Cx) -> f32 {
+        let q = self.nook.q;
+        let side = if cx.cfg.d.mini_mode == EXT { inner(q, self.nook.edge % 2 == 0) } else { q.w.min(q.h) };
+        match cx.cfg.d.mini_grid {
+            0 => (side >= 66.0) as u8 as f32,
+            n => (n - 1) as f32,
+        }
+    }
     // where a small icon is in the button: its middle, its size, and whether it shows
     fn perch(&self, b: R, i: usize, n: usize) -> (f32, f32, f32, f32) {
         let z = b.w.min(b.h);
         let (x, y) = b.mid();
-        let (dx, dy, m) = self.slot(i.min(8), n, z);
+        let ((x2, y2, m2), (x3, y3, m3), f) = (self.slot(i.min(3), n.min(4), z), self.slot(i.min(8), n, z), self.grid.x.clamp(0.0, 1.0));
+        let (dx, dy, m) = (mix(x2, x3, f), mix(y2, y3, f), mix(m2, m3, f));
         // in a row on an island, along whichever way that's long
         let k = n.clamp(1, 4);
         let q = self.nook.q;
@@ -902,7 +920,7 @@ impl Dock {
         };
         let p = self.isle.x.clamp(0.0, 1.0);
         let on = |v: bool| v as u8 as f32;
-        (x + mix(dx, o * kx, p), y + mix(dy, o * ky, p), mix(m, u * 0.56, p), mix(on(i < 9), on(i < 4), p))
+        (x + mix(dx, o * kx, p), y + mix(dy, o * ky, p), mix(m, u * 0.56, p), mix(if i < 4 { 1.0 } else { on(i < 9) * f }, on(i < 4), p))
     }
 
     // where the dock opens at an edge
@@ -976,6 +994,7 @@ impl Dock {
         self.tile = [q.x, q.y, q.w, q.h].map(Sp::at);
         self.isle.set((cx.cfg.d.mini_mode == ISLE) as u8 as f32);
         self.brim.set((cx.cfg.d.mini_mode == EXT) as u8 as f32);
+        self.grid.set(self.dense(cx));
     }
     fn widen(&mut self, cx: &mut Cx) {
         if self.tucked() {
@@ -1059,9 +1078,10 @@ impl Dock {
         }
         self.isle.to = (cx.cfg.d.mini_mode == ISLE) as u8 as f32;
         self.brim.to = (cx.cfg.d.mini_mode == EXT) as u8 as f32;
+        self.grid.to = self.dense(cx);
         self.glow.to = matches!(self.hot, Hit::Mini | Hit::Rim(_)) as u8 as f32;
         self.push.to = matches!(self.grab, Grab::Tile { live: false, .. }) as u8 as f32;
-        mv | self.isle.step(dt, 19.0) | self.brim.step(dt, 19.0) | self.glow.step(dt, 26.0) | self.push.step(dt, 34.0)
+        mv | self.isle.step(dt, 19.0) | self.brim.step(dt, 19.0) | self.grid.step(dt, 19.0) | self.glow.step(dt, 26.0) | self.push.step(dt, 34.0)
     }
     // where an extension runs into the edge; the curves go into the dock's sides as those move out, or while it's pulled off
     fn hang(&self, cx: &Cx) -> Option<[f32; 4]> {

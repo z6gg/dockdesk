@@ -80,11 +80,15 @@ pub fn picks(on: bool) {
 // starts to look out for the desktop
 pub fn start() {
     if !crate::quiet() {
-        FRONT.store(unsafe { desktop(GetForegroundWindow()) }, Relaxed);
+        FRONT.store(unsafe { faced(GetForegroundWindow()) }, Relaxed);
         nudge();
     }
 }
 
+// the desktop, or one of the docks: they belong to it, and Windows can put one in front when the desktop is clicked
+unsafe fn faced(h: HWND) -> bool {
+    desktop(GetAncestor(h, GA_ROOTOWNER))
+}
 unsafe fn desktop(h: HWND) -> bool {
     let mut b = [0u16; 32];
     let n = GetClassNameW(GetAncestor(h, GA_ROOT), &mut b) as usize;
@@ -92,13 +96,21 @@ unsafe fn desktop(h: HWND) -> bool {
 }
 // another window came in front
 unsafe extern "system" fn front(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
-    let on = desktop(h);
+    let on = faced(h);
     {
         let mut b = [0u16; 32];
         let n = GetClassNameW(h, &mut b) as usize;
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
-        crate::log(&format!("front {} {on} was {} key {} at {},{} over {}", String::from_utf16_lossy(&b[..n]), FRONT.load(Relaxed), GetAsyncKeyState(1), at.x, at.y, desktop(WindowFromPoint(at))));
+        crate::log(&format!(
+            "front {} {on} was {} key {} at {},{} over {}",
+            String::from_utf16_lossy(&b[..n]),
+            FRONT.load(Relaxed),
+            GetAsyncKeyState(1),
+            at.x,
+            at.y,
+            desktop(WindowFromPoint(at))
+        ));
     }
     if FRONT.swap(on, Relaxed) == on {
         return;
@@ -148,7 +160,7 @@ fn nudge() {
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let (mut hook, mut clicks): (Option<HHOOK>, Option<HHOOK>) = (None, None);
-        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT);
         // Windows silently drops a hook that was slow once, so one that's there for good is renewed now and then
         SetTimer(None, 0, 600_000, None);
         loop {

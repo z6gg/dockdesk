@@ -449,6 +449,9 @@ impl Settings {
                                 k.choose("Minidock Style", &MINIS, &mut c.d.mini_mode);
                                 let def = c.icon.clamp(MINI_MIN, MINI_MAX);
                                 k.slide("Minidock Size", &mut c.d.mini_size, MINI_MIN, MINI_MAX, def, 2.0, px);
+                                if c.d.mini_mode != 2 {
+                                    k.choose("Icons On The Button", &["By Size", "2 x 2", "3 x 3"], &mut c.d.mini_grid);
+                                }
                                 if c.d.mini_mode == 1 {
                                     let d = &mut c.d;
                                     let [w, h, n, x, y] = ext(if d.mini_size > 0.0 { d.mini_size } else { def });

@@ -7,6 +7,9 @@
 - **Change several at once.** Right-click a selected dock, and lock, minidock, name, tabs, outline and the rest go for all of them. Remove or the Delete key takes them away, and their icons go to a dock that's left.
 - **Undo and redo.** Ctrl + Alt + Z takes back the last change to your docks or their look, also a removed dock, and Ctrl + Alt + Shift + Z brings it back. Both are in the settings and the menus too.
 
+### Better
+- **Fewer, bigger icons on a minidock.** Its button shows 2 x 2 icons, and 3 x 3 once it's big enough. Settings > Dock has a choice for it.
+
 ## 1.4.0
 
 ### New
