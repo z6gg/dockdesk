@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0
+
+### New
+- **Space around a dock's name.** Name Gap To Icons and Name Gap To Edge, in Settings > Dock > Name. They work with every name background, beside the tabs and below the icons.
+
 ## 1.8.0
 
 ### New
