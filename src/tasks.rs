@@ -398,7 +398,10 @@ impl Tasks {
                 self.win.surf.fade(0.0);
             } else if m.wait == 0 {
                 self.shape(cx);
-                m.becomes(self.picture(cx).0);
+                // everything in it has come in already, or it would be empty on the way
+                self.win.want = true;
+                self.frame(cx, 1.0);
+                m.becomes(self.win.pic.take());
             }
         } else if m.end == 0 {
             if !m.step(&cx.g, &cx.cfg.calm_tasks(), cx.wall.as_ref(), dt) {
@@ -708,7 +711,7 @@ impl Tasks {
             let pad = if self.now == ISLE && strip { (a.h * 0.32).clamp(14.0, 24.0) } else { 14.0 };
             let col = sort.max(0) as usize;
             // as many of the four as there's room for
-            let n = if slim { (a.h - 12.0) / 46.0 } else { (a.w - 2.0 * pad) / 70.0 }.floor().clamp(1.0, 4.0) as usize;
+            let n = if slim { (a.h - 12.0) / 46.0 } else { (a.w - 2.0 * pad - if strip { 0.0 } else { 26.0 }) / 70.0 }.floor().clamp(1.0, 4.0) as usize;
             // beside them on a long one: the app that needs the most
             let one = strip && a.w - 2.0 * pad - n as f32 * 78.0 > 140.0;
             let cw = if slim {
@@ -716,7 +719,7 @@ impl Tasks {
             } else if one {
                 78.0
             } else {
-                (a.w - 2.0 * pad) / n as f32
+                (a.w - 2.0 * pad - if strip { 0.0 } else { 26.0 }) / n as f32
             };
             let cell = |i: usize| {
                 if slim {
@@ -761,24 +764,27 @@ impl Tasks {
                     g.text(&amount(col, l.n[col]), r(x + 28.0, y + 17.0, w, 16.0), 11.5, 400, p.sub, Al::L);
                 }
             }
-            let tall = lines.len() as f32 * LOW;
+            // only whole rows, they share what's left over
+            let fit = (v.h / LOW).floor().max(1.0);
+            let low = v.h / fit;
+            let tall = lines.len() as f32 * low;
             if u.over(v) {
-                roll -= u.wheel * LOW * 2.0;
+                roll -= (u.wheel * 2.0).round() * low;
             }
-            roll = roll.clamp(0.0, (tall - v.h).max(0.0));
+            roll = ((roll / low).round() * low).clamp(0.0, (tall - v.h).max(0.0));
             let sy = u.ease(id("roll"), roll, 22.0);
             let mut hit = None;
-            if v.h > LOW * 0.6 {
+            if v.h >= LOW {
                 u.area = Some(v);
                 g.clip(v);
                 for (i, l) in lines.iter().enumerate() {
-                    let (key, to) = (id(&l.key) ^ 0x51a1, i as f32 * LOW);
-                    if to - sy < -LOW * 2.0 || to - sy > v.h + LOW * 2.0 {
+                    let (key, to) = (id(&l.key) ^ 0x51a1, i as f32 * low);
+                    if to - sy < -low * 2.0 || to - sy > v.h + low * 2.0 {
                         u.jump(key, to);
                         continue;
                     }
                     let y = v.y + u.ease(key, to, 42.0) - sy;
-                    let b = r(8.0, y, a.w - 16.0, LOW);
+                    let b = r(8.0, y, a.w - 16.0, low);
                     if u.over(b) && (u.hit || u.right) {
                         sel = Some(l.key.clone());
                         hit = Some(i);
@@ -788,16 +794,21 @@ impl Tasks {
                     let on = u.ease(key ^ 2, (sel.as_ref() == Some(&l.key)) as u8 as f32, 24.0);
                     g.fill(b, 7.0, alpha(p.hover, o * 0.8 * (1.0 - on)));
                     g.fill(b, 7.0, alpha(p.sel, on));
-                    // the last one fades out where the list ends
-                    let o = ((v.bottom() - y) / LOW).clamp(0.0, 1.0);
-                    icon(&l.path, b.x + 7.0, y + 6.0, o);
+                    icon(&l.path, b.x + 7.0, y + (low - 16.0) / 2.0, 1.0);
                     let t = amount(col, l.n[col]);
                     let tw = g.width(&t, 12.0, 400) + 2.0;
-                    g.text(&l.name, r(b.x + 31.0, y, b.w - 31.0 - tw - 18.0, LOW), 12.5, 400, alpha(p.text, o), Al::L);
-                    g.text(&t, r(b.right() - tw - 8.0, y, tw, LOW), 12.0, 400, alpha(p.sub, o), Al::R);
+                    g.text(&l.name, r(b.x + 31.0, y, b.w - 31.0 - tw - 18.0, low), 12.5, 400, p.text, Al::L);
+                    g.text(&t, r(b.right() - tw - 8.0, y, tw, low), 12.0, 400, p.sub, Al::R);
                 }
                 g.unclip();
                 u.area = None;
+            }
+            let wide = r(a.w - pad - 20.0, 9.0, 26.0, 26.0);
+            if !slim && !strip {
+                let o = u.over(wide) as u8 as f32;
+                let o = u.ease(id("wide"), o, 26.0);
+                g.fill(wide, 7.0, alpha(p.hover, o));
+                g.glyph("\u{E740}", wide, 11.0, mix4(p.sub, p.text, o));
             }
             // any other spot moves it, and a click there opens it
             let m = crate::mouse();
