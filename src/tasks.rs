@@ -766,7 +766,7 @@ impl Tasks {
             }
             // only whole rows, they share what's left over
             let fit = (v.h / LOW).floor().max(1.0);
-            let low = v.h / fit;
+            let low = (v.h / fit).max(LOW);
             let tall = lines.len() as f32 * low;
             if u.over(v) {
                 roll -= (u.wheel * 2.0).round() * low;

@@ -33,23 +33,37 @@ Start it, and your icons move into the first dock. Right-click an empty spot on 
 
 ## Features
 
+### Minidocks
+
+Shrink any dock to a small button that opens on a click or on hover, and closes when you click elsewhere.
+
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/move.webp" alt="A glass dock dragged over the wallpaper, which bends at its edges"><br><b>Solid, acrylic or liquid glass.</b> The glass bends the wallpaper behind it, and its light changes with the dock's position.</td>
-<td width="50%" valign="top"><img src="docs/size.webp" alt="A dock resized by its corner, its icons flowing into new rows"><br><b>Any size.</b> Pull an edge or a corner. Docks can snap to whole rows, to the screen's edges or to a grid.</td>
-</tr>
-<tr>
-<td valign="top"><img src="docs/search.webp" alt="Typing two letters leaves only the icons that match"><br><b>Search by typing.</b> Point at a dock and type. Enter opens the first match.</td>
-<td valign="top"><img src="docs/looks.webp" alt="The style goes from liquid glass to acrylic to solid and back"><br><b>Your own look.</b> Color, blur, corners and outline for each style, saved as profiles.</td>
+<td width="33%" valign="top"><img src="docs/float.webp" alt="A small square button with four icons opens into a whole dock and closes again"><br><b>Floating.</b> Anywhere on the desktop.</td>
+<td width="33%" valign="top"><img src="docs/ext.webp" alt="A tab that grows out of the bottom edge of the screen opens into a dock with the same curves"><br><b>Extension.</b> Grows out of an edge of the screen.</td>
+<td width="33%" valign="top"><img src="docs/isle.webp" alt="A pill at the top of the screen with four icons opens into a dock"><br><b>Island.</b> A pill beside an edge.</td>
 </tr>
 </table>
 
-- **Minidocks.** A dock can be one small button that opens on a click or on hover: floating, attached to a screen edge, or as an island.
+### And the rest
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/move.webp" alt="A glass dock dragged over the wallpaper, which bends at its edges"><br><b>Liquid glass.</b> It bends the wallpaper behind it, and its light changes with the dock's position.</td>
+<td width="50%" valign="top"><img src="docs/looks.webp" alt="The style goes from liquid glass to acrylic to solid and back"><br><b>Your own look.</b> Solid, acrylic or glass, each with its own color, blur and outline, saved as profiles.</td>
+</tr>
+<tr>
+<td valign="top"><img src="docs/pick.webp" alt="Three icons are ticked and dragged together into another dock"><br><b>Several icons at once.</b> Move, group, open or delete them together. The same goes for whole docks.</td>
+<td valign="top"><img src="docs/tasks.webp" alt="A small panel with the CPU, memory and disk in use opens into the whole task manager and closes again"><br><b>A task manager on the desktop.</b> A whole window, or a small live panel or island of any size that opens into it.</td>
+</tr>
+</table>
+
+- **Search by typing.** Point at a dock and type. Enter opens the first match.
 - **Tabs and groups.** Drop an icon on another one to make a group.
-- **Select several icons** and move, open or delete them together. The same goes for whole docks.
 - **Desktop Mode.** Icons stay on the desktop, and only the ones you choose go into docks.
+- **Your own menus.** Pick what a right-click shows, and add any setting to it.
+- **Snapping.** Docks line up with a grid, the screen's edges or whole rows of icons.
 - **Undo.** Ctrl + Alt + Z takes back the last change to your docks.
-- **Task manager.** A small one that sits on the desktop. You can use the one from Windows instead.
 
 ## Usage
 
@@ -62,6 +76,7 @@ Start it, and your icons move into the first dock. Right-click an empty spot on 
 | Add an app, file or folder | Drop it on the dock, or right-click an empty spot and choose **Add Items** |
 | Make it a small button | Right-click an empty spot and choose **Minidock** |
 | Line docks up | Right-click an empty spot and turn on **Snap To Grid** |
+| Change a right-click menu | **Settings > Context Menu** |
 | Open the settings | Click the icon beside the clock, or start DockDesk again |
 
 DockDesk starts with Windows. **Settings > System** has the switch.

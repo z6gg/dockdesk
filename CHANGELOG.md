@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.7.0
+
+### New
+- **Small task manager.** It can float or be an island at the screen's edge. It still shows what's in use and which apps need the most, in any size you pull it to, and opens into the whole window. Choose it in Settings > System, or in its right-click menu.
+- **Your own context menus.** Settings > Context Menu sets what a right-click shows on a dock, an icon and a tab, and adds other settings to the menu of a dock.
+- **Name Beside Tabs.** The name of a dock sits at the right of its tabs, while there's room for both in one row.
+- **Name Below Icons.** For extensions and islands at the top edge of the screen.
+- **Tab Size.** In Settings > Dock > Tabs.
+
+### Better
+- **Softer light on windows.** It comes from a corner and fades along the edges, instead of two white lines at the top and the bottom.
+
+### Fixed
+- **The update popup glides back smoothly** when the settings close. It jumped and left a second copy behind.
+
 ## 1.6.0
 
 ### New
