@@ -29,8 +29,14 @@ mark pick; [U]::rest(0.3)
 [K]::ctrl($false); [U]::rest(0.3); shot pick
 [U]::down(); [U]::rest(0.1); [U]::to(1040, 776, 0.9); [U]::rest(0.4); shot carry; [U]::up(); [U]::rest(1.4)
 mark pick-end; shot picked
-[U]::to(200, 900, 0.1); $conf.docks = @(); fresh
-Start-Process app/DockDesk.exe '--tasks'; Start-Sleep 9; shot tasks
+# the small task manager opens into the window and closes again
+$d.mini = $true; $d.mini_mode = 0; $d.mini_at = @(1800, 940); $conf.docks = @($d)
+$conf.tasks_on = $true; $conf.tasks_mode = 1; $conf.tasks_mini = @(@(620, 250, 300, 252), $null)
+[U]::to(1080, 700, 0.1); fresh; shot tasks-small
+mark tasks; [U]::rest(0.5)
+[U]::to(880, 282, 0.7); [U]::rest(0.15); [U]::click(); [U]::rest(1.6); shot tasks
+[U]::to(1460, 880, 0.7); [U]::click(); [U]::rest(1.2)
+mark tasks-end
 $rec.StandardInput.Write('q'); $rec.WaitForExit()
 [IO.File]::WriteAllText("$pwd\film\path.txt", [U]::trail())
 [IO.File]::WriteAllLines("$pwd\film\marks.txt", $marks)

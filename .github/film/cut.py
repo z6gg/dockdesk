@@ -75,7 +75,7 @@ if __name__ == '__main__':
         for n, y in ('float', 250), ('ext', 600), ('isle', 0):
             clip(n, n, n + '-end', (620, y, 680, 480), 480)
         clip('pick', 'pick', 'pick-end', (560, 260, 800, 600), 560)
-        Image.open(f'{src}/tasks.png').crop((560, 210, 1360, 810)).resize((1120, 840), Image.LANCZOS).save(f'{out}/tasks.webp', quality=86)
+        clip('tasks', 'tasks', 'tasks-end', (580, 215, 866, 650), 560)
         sys.exit()
     wide = (400, 215, 1120, 660)
     clip('demo', 'start', 'end', wide, 1000)

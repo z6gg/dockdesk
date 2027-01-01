@@ -1618,7 +1618,8 @@ impl App {
                     if !self.docks[i].chose() {
                         self.unselect();
                     } else if self.chosen().len() > 1 {
-                        let m = items::trim(&self.cx.cfg, 1, self.bunch());
+                        let m = self.bunch();
+                        let m = items::trim(&self.cx.cfg, 1, m);
                         return self.popup(m);
                     }
                 }
