@@ -79,7 +79,7 @@ const DARK: u32 = 0x16161a;
 fn one(c: &Cfg, l: f32, light: bool) -> Pal {
     let (ink, n) = if light { (DARK, 0.0) } else { (LIGHT, 1.0) };
     let v = |a: f32| [n, n, n, a];
-    let ac = if c.acc_win { crate::desk::accent() } else { c.acc };
+    let ac = if c.acc_from == 0 { crate::paper::get(light as usize) } else { c.hue() };
     let (acc, on_acc) = if c.acc_on {
         // one that would drown in the background gets lighter or darker until it doesn't
         let mut a = hex(ac, 1.0);

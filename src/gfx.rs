@@ -88,6 +88,7 @@ pub struct Back {
     pub w: u32,
     pub h: u32,
     pub lum: f32,
+    pub hues: crate::paper::Hues,
     pub sharp: ID2D1Bitmap1,
     soft: ID3D11ShaderResourceView,
     half: ID2D1Bitmap1,
@@ -352,7 +353,7 @@ impl Gfx {
         let (_, half) = self.tex(w / 2, h / 2)?;
         let (soft, soft_bmp) = self.tex(w / 2, h / 2)?;
         self.on(&sharp, || paint(self));
-        Ok(Back { w, h, lum: 0.3, sharp, soft, half, soft_bmp, done: Cell::new(-1.0) })
+        Ok(Back { w, h, lum: 0.3, hues: [0; 3], sharp, soft, half, soft_bmp, done: Cell::new(-1.0) })
     }
 
     fn on(&self, b: &ID2D1Bitmap1, f: impl FnOnce()) {

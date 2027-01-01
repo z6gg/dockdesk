@@ -253,6 +253,7 @@ pub struct Wall {
     // a screen, the picture on it and where that goes
     all: Vec<(RECT, Pic, [f32; 4])>,
     lum: f32,
+    pub hues: crate::paper::Hues,
 }
 
 // nothing when it's still the one from before, or not there yet
@@ -309,33 +310,39 @@ pub fn wall_load(was: &str) -> Result<Wall> {
         let own = |s: u32| (bg >> s & 255) as f32 / 255.0;
         let flat = own(0) * 0.3 + own(8) * 0.59 + own(16) * 0.11;
         let (vw, vh) = ((v.right - v.left) as f32, (v.bottom - v.top) as f32);
+        // the color at a place, from the top left of all screens
+        let at = |x: f32, y: f32| {
+            all.iter().find_map(|(m, p, q)| {
+                let (sx, sy) = (x + v.left as f32, y + v.top as f32);
+                if sx < m.left as f32 || sx >= m.right as f32 || sy < m.top as f32 || sy >= m.bottom as f32 {
+                    return None;
+                }
+                let (u, w) = ((x - q[0]) / q[2] * p.w as f32, (y - q[1]) / q[3] * p.h as f32);
+                if u < 0.0 || w < 0.0 || u >= p.w as f32 || w >= p.h as f32 {
+                    return None;
+                }
+                let i = (w as usize * p.w as usize + u as usize) * 4;
+                Some([p.px[i + 2], p.px[i + 1], p.px[i]])
+            })
+        };
         let mut grid = Vec::with_capacity(GRID.0 * GRID.1);
         for y in 0..GRID.1 {
             for x in 0..GRID.0 {
                 let mut t = 0.0;
                 for (dx, dy) in [(0.2, 0.3), (0.7, 0.2), (0.4, 0.8), (0.8, 0.7)] {
                     let (px, py) = ((x as f32 + dx) * vw / GRID.0 as f32, (y as f32 + dy) * vh / GRID.1 as f32);
-                    t += all
-                        .iter()
-                        .find_map(|(m, p, q)| {
-                            let (sx, sy) = (px + v.left as f32, py + v.top as f32);
-                            if sx < m.left as f32 || sx >= m.right as f32 || sy < m.top as f32 || sy >= m.bottom as f32 {
-                                return None;
-                            }
-                            let (u, w) = ((px - q[0]) / q[2] * p.w as f32, (py - q[1]) / q[3] * p.h as f32);
-                            if u < 0.0 || w < 0.0 || u >= p.w as f32 || w >= p.h as f32 {
-                                return None;
-                            }
-                            let i = (w as usize * p.w as usize + u as usize) * 4;
-                            Some((p.px[i + 2] as f32 * 0.3 + p.px[i + 1] as f32 * 0.59 + p.px[i] as f32 * 0.11) / 255.0)
-                        })
-                        .unwrap_or(flat);
+                    t += at(px, py).map_or(flat, |c| (c[0] as f32 * 0.3 + c[1] as f32 * 0.59 + c[2] as f32 * 0.11) / 255.0);
                 }
                 grid.push(t / 4.0);
             }
         }
         let lum = grid.iter().sum::<f32>() / grid.len() as f32;
-        Ok(Wall { sig, v, bg, all, lum })
+        // the main screen's, which starts at 0, 0
+        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
+        let bare = [bg as u8, (bg >> 8) as u8, (bg >> 16) as u8];
+        let spot = |i: usize| at(((i % 128) as f32 + 0.5) / 128.0 * sw - v.left as f32, ((i / 128) as f32 + 0.5) / 72.0 * sh - v.top as f32).unwrap_or(bare);
+        let hues = crate::paper::hues(&(0..128 * 72).map(spot).collect::<Vec<_>>(), lum > 0.5);
+        Ok(Wall { sig, v, bg, all, lum, hues })
     }
 }
 
@@ -354,7 +361,7 @@ pub fn wall_make(g: &Gfx, w: Wall) -> Result<Back> {
             g.d2.PopAxisAlignedClip();
         }
     })?;
-    b.lum = w.lum;
+    (b.lum, b.hues) = (w.lum, w.hues);
     Ok(b)
 }
 

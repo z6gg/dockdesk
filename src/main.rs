@@ -13,6 +13,7 @@ mod menu;
 mod morph;
 mod news;
 mod out;
+mod paper;
 mod pick;
 mod procs;
 mod settings;
@@ -125,7 +126,6 @@ pub enum Flag {
     Roam,
     LineOwn,
     Accent,
-    AccentWin,
     Plain,
     PlainTasks,
     Intro,
@@ -141,6 +141,7 @@ pub enum Choice {
     MiniGrid,
     Intro,
     Tasks,
+    Accent,
 }
 
 impl Choice {
@@ -150,6 +151,7 @@ impl Choice {
             Choice::MiniGrid => &mut c.d.mini_grid,
             Choice::Intro => &mut c.kind,
             Choice::Tasks => &mut c.tasks_mode,
+            Choice::Accent => &mut c.acc_from,
         }
     }
     fn get(self, c: &Cfg) -> usize {
@@ -158,6 +160,7 @@ impl Choice {
             Choice::MiniGrid => c.d.mini_grid,
             Choice::Intro => c.kind,
             Choice::Tasks => c.tasks_mode,
+            Choice::Accent => c.acc_from,
         }
     }
 }
@@ -192,7 +195,6 @@ impl Flag {
             Flag::Roam => c.look().roam,
             Flag::LineOwn => c.look().line_own,
             Flag::Accent => c.acc_on,
-            Flag::AccentWin => c.acc_win,
             Flag::Plain => c.plain,
             Flag::PlainTasks => c.plain_tasks,
             Flag::Intro => c.intro,
@@ -234,7 +236,6 @@ impl Flag {
             Flag::Roam => c.looks[c.mode].roam = on,
             Flag::LineOwn => c.looks[c.mode].line_own = on,
             Flag::Accent => c.acc_on = on,
-            Flag::AccentWin => c.acc_win = on,
             Flag::Plain => c.plain = on,
             Flag::PlainTasks => c.plain_tasks = on,
             Flag::Intro => c.intro = on,
@@ -1064,7 +1065,7 @@ impl App {
         }
         let g = self.cx.g.clone();
         if let Some(s) = &mut b.surf {
-            let (a, c) = (b.a.grow(-0.5), gfx::hex(desk::accent(), 1.0));
+            let (a, c) = (b.a.grow(-0.5), gfx::hex(self.cx.cfg.hue(), 1.0));
             if s.begin(&g, 1.0).is_ok() {
                 s.pen(&g, || {
                     g.fill(a, 4.0, gfx::alpha(c, 0.18));
@@ -1126,7 +1127,7 @@ impl App {
             let (w, h) = ((a.right - a.left) as f32, (a.bottom - a.top) as f32);
             let z = dock::square(gfx::r(0.0, 0.0, w, h), self.cx.cfg.grid_n);
             let ink = if self.cx.wall.as_ref().is_some_and(|w| w.lum > 0.5) { [0.0, 0.0, 0.0, 1.0] } else { [1.0; 4] };
-            let hot = gfx::hex(desk::accent(), 1.0);
+            let hot = gfx::hex(self.cx.cfg.hue(), 1.0);
             b.surf.pen(&g, || {
                 for (long, wide, up) in [(w, h, true), (h, w, false)] {
                     let n = (long / 2.0 / z).ceil() as i32;
@@ -2450,6 +2451,9 @@ impl App {
         let mut was = std::mem::take(&mut self.live);
         if cx.wall_t < 1.0 {
             cx.wall_t = (cx.wall_t + dt * 5.0).min(1.0);
+            if let Some(b) = &cx.wall {
+                paper::show(&cx.wall_was.as_ref().unwrap_or(b).hues, &b.hues, cx.wall_t);
+            }
             self.live = [true; 7];
             was = [true; 7];
             if cx.wall_t >= 1.0 {
@@ -2705,6 +2709,7 @@ fn start() -> Result<()> {
     match desk::wall_load("") {
         Ok(w) => {
             sig = w.sig.clone();
+            paper::show(&w.hues, &w.hues, 1.0);
             wall = desk::wall_make(&g, w).ok();
         }
         Err(e) => log(&format!("wallpaper: {e}")),

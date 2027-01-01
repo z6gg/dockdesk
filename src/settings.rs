@@ -45,6 +45,8 @@ pub struct Settings {
     logo: Option<ID2D1Bitmap1>,
 }
 
+pub const HUES: [&str; 3] = ["Wallpaper", "Windows", "Custom"];
+
 // one column of rows: a label on the left, whatever it controls on the right
 struct Col<'a> {
     u: &'a mut Ui,
@@ -673,8 +675,8 @@ impl Settings {
                             k.toggle("Easy To Read Task Manager", "The same for the task manager", &mut c.plain_tasks);
                             k.toggle("Accent Color", "On the selected tab, the outline, groups, highlights and switches", &mut c.acc_on);
                             if c.acc_on {
-                                k.toggle("Windows Accent Color", "", &mut c.acc_win);
-                                if !c.acc_win {
+                                k.choose("Accent Color From", &HUES, &mut c.acc_from);
+                                if c.acc_from > 1 {
                                     k.colour("Color", &mut c.acc);
                                 }
                             }

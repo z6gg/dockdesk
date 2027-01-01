@@ -265,7 +265,7 @@ const STYLE: [&str; 20] = [
     "mode",
     "looks",
     "acc_on",
-    "acc_win",
+    "acc_from",
     "acc",
     "kind",
     "name_size",
@@ -333,7 +333,8 @@ pub struct Cfg {
     pub looks: [Look; 3],
 
     pub acc_on: bool,
-    pub acc_win: bool,
+    // the wallpaper, Windows or its own
+    pub acc_from: usize,
     pub acc: u32,
 
     // less shows through the settings, menus and popups, and through the task manager, than through the docks
@@ -421,7 +422,7 @@ impl Default for Cfg {
             mode: SOLID,
             looks: [look(SOLID), look(ACRYLIC), look(GLASS)],
             acc_on: false,
-            acc_win: true,
+            acc_from: 0,
             acc: 0x4c8dff,
             plain: false,
             plain_tasks: false,
@@ -488,6 +489,14 @@ fn placed(v: &mut Value) {
     v["name_x"] = [e, 0.5, 1.0 - e][s.min(2) as usize].into();
 }
 
+// the accent was either Windows' or its own; who had chosen one keeps it
+fn sourced(v: &mut Value) {
+    let is = |k: &str| v.get(k).and_then(Value::as_bool);
+    if v.get("acc_from").is_none() && is("acc_on") == Some(true) && is("acc_win") == Some(false) {
+        v["acc_from"] = 2.into();
+    }
+}
+
 // what undo leaves alone: what isn't about how things look or where they are
 const APART: [&str; 15] =
     ["spots", "auto", "updates", "key", "key_mod", "key_vk", "told", "seen", "own_tasks", "tasks_on", "tasks_at", "tasks_mini", "tasks_was", "tucked", "edge_at"];
@@ -534,8 +543,12 @@ impl Cfg {
                 .ok()
         });
         if let Some(v) = &mut v {
-            placed(v);
-            v.get_mut("profs").and_then(Value::as_array_mut).into_iter().flatten().filter_map(|p| p.get_mut("set")).for_each(placed);
+            let old = |v: &mut Value| {
+                placed(v);
+                sourced(v);
+            };
+            old(v);
+            v.get_mut("profs").and_then(Value::as_array_mut).into_iter().flatten().filter_map(|p| p.get_mut("set")).for_each(old);
         }
         let mut c: Self = v.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
         if let Some((d, _)) = v.as_ref().and_then(older) {
@@ -699,11 +712,18 @@ impl Cfg {
         }
         c.style() == self.style()
     }
+    pub fn hue(&self) -> u32 {
+        match self.acc_from {
+            0 => crate::paper::get(2),
+            1 => crate::desk::accent(),
+            _ => self.acc,
+        }
+    }
     // the look with the secondary color on its outline
     pub fn dressed(&self) -> Look {
         let mut k = self.look().clone();
         if self.acc_on && !k.line_own {
-            (k.line_own, k.line_c) = (true, if self.acc_win { crate::desk::accent() } else { self.acc });
+            (k.line_own, k.line_c) = (true, self.hue());
             k.border = (k.border * 1.7).min(1.0);
         }
         k

@@ -107,7 +107,7 @@ pub const MORE: [(&str, &str, &[(&str, What)]); 4] = [
             ("Light Follows Dock", On(Flag::Roam)),
             ("Custom Outline Color", On(Flag::LineOwn)),
             ("Accent Color", On(Flag::Accent)),
-            ("Windows Accent Color", On(Flag::AccentWin)),
+            ("Accent Color From", One(Choice::Accent, &crate::settings::HUES)),
             ("Easy To Read Settings", On(Flag::Plain)),
             ("Easy To Read Task Manager", On(Flag::PlainTasks)),
             ("Start Animation", On(Flag::Intro)),
