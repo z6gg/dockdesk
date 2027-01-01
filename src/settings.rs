@@ -12,12 +12,19 @@ use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-const PAGES: [(&str, &str); 5] = [("Dock", "\u{E8A9}"), ("Size And Place", "\u{E9A6}"), ("Appearance", "\u{E790}"), ("System", "\u{E770}"), ("About", "\u{E946}")];
-const ABOUT: usize = 4;
+const PAGES: [(&str, &str); 6] =
+    [("Dock", "\u{E8A9}"), ("Size And Place", "\u{E9A6}"), ("Appearance", "\u{E790}"), ("Context Menu", "\u{E8FD}"), ("System", "\u{E770}"), ("About", "\u{E946}")];
+const ABOUT: usize = 5;
 
 // the tabs of each page
-const TABS: [&[&str]; 5] =
-    [&["General", "Name", "Tabs", "Icons"], &["Icons", "Size", "Scrolling", "Place"], &["Background", "Glass", "Edges", "Colors", "Animation", "Profiles"], &[], &[]];
+const TABS: [&[&str]; 6] = [
+    &["General", "Name", "Tabs", "Icons"],
+    &["Icons", "Size", "Scrolling", "Place"],
+    &["Background", "Glass", "Edges", "Colors", "Animation", "Profiles"],
+    &["On A Dock", "On An Icon", "On A Tab", "Add Settings"],
+    &[],
+    &[],
+];
 
 pub struct Settings {
     pub win: Win,
@@ -103,6 +110,20 @@ impl Col<'_> {
     }
     fn toggle(&mut self, t: &str, sub: &str, v: &mut bool) -> bool {
         self.toggle_if(t, sub, v, true)
+    }
+    // is it in that list; in a page of its own so the names can be those of other rows
+    fn listed(&mut self, t: &str, sub: &str, key: &str, l: &mut Vec<String>, inside: bool) {
+        let Some(a) = self.row(t, sub) else { return };
+        let was = l.iter().any(|k| k == key) == inside;
+        let mut on = was;
+        self.u.toggle(self.g, self.p, id(key) ^ 0x3e9, a, &mut on, true);
+        if on != was {
+            l.retain(|k| k != key);
+            if on == inside {
+                l.push(key.into());
+            }
+            self.ch = true;
+        }
     }
     // greyed out while something else makes it pointless
     fn toggle_if(&mut self, t: &str, sub: &str, v: &mut bool, can: bool) -> bool {
@@ -737,7 +758,33 @@ impl Settings {
                             k.ch = true;
                         }
                     }
-                    3 => {
+                    // its names are all over the other pages, so a search only finds them when it's for a menu
+                    3 if seek.is_empty() || ["menu", "context", "click"].iter().any(|w| seek.to_lowercase().contains(w)) => {
+                        use crate::items;
+                        for (i, t) in ["On A Dock", "On An Icon", "On A Tab"].into_iter().enumerate() {
+                            if k.on(t) {
+                                k.label(["Right-click on an empty spot of a dock", "Right-click on an icon or a group", "Right-click on a tab"][i]);
+                                for (n, sub) in items::HAS[i] {
+                                    k.listed(n, sub, &items::key(i, n), &mut c.menu_hide, false);
+                                }
+                            }
+                        }
+                        if k.on("Add Settings") {
+                            for (n, _, l) in &items::MORE {
+                                k.label(n);
+                                for (t, _) in *l {
+                                    k.listed(t, "", t, &mut c.menu_more, true);
+                                }
+                            }
+                        }
+                        if !(c.menu_hide.is_empty() && c.menu_more.is_empty()) && k.button("Reset Context Menu", "All of it back to how it came", "Reset") {
+                            c.menu_hide.clear();
+                            c.menu_more.clear();
+                            k.ch = true;
+                        }
+                    }
+                    3 => {}
+                    4 => {
                         if k.toggle("Start With Windows", "", &mut c.auto) {
                             desk::autostart(c.auto);
                         }

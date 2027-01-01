@@ -357,6 +357,9 @@ pub struct Cfg {
     pub delay: f32,
     pub speed: f32,
     pub own_tasks: bool,
+    // out of the menus of a right-click, as "dock/New Tab", and settings that are in the one of a dock
+    pub menu_hide: Vec<String>,
+    pub menu_more: Vec<String>,
     // the task manager is left open on the desktop: there or not, and where
     pub tasks_on: bool,
     pub tasks_at: Option<[i32; 4]>,
@@ -435,6 +438,8 @@ impl Default for Cfg {
             delay: 3.0,
             speed: 1.0,
             own_tasks: true,
+            menu_hide: vec![],
+            menu_more: vec![],
             tasks_on: false,
             tasks_at: None,
             tasks_mode: 0,

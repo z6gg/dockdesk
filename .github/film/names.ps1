@@ -21,7 +21,7 @@ $conf.docks = @($d); $conf.name_low = $true; $d.mini = $true; $d.mini_size = 64
 foreach ($m in 1, 2) { foreach ($y in 2, 1078) {
     $d.mini_mode = $m; $d.mini_at = @(960, $y); $d.cols = 6; $d.rows = 2
     [U]::to(1500, 560, 0.1); fresh
-    [U]::to(960, [Math]::Min([Math]::Max($y, 34), 1040), 0.3); [U]::click(); [U]::rest(0.12); shot "m$m-$y-mid"; [U]::rest(1.5); shot "m$m-$y"
+    [U]::to(960, [Math]::Min([Math]::Max($y, 34), 990), 0.3); [U]::click(); [U]::rest(0.12); shot "m$m-$y-mid"; [U]::rest(1.5); shot "m$m-$y"
     if ($y -eq 2) { [U]::type('ca'); [U]::rest(1); shot "m$m-find"; [U]::key(0x1b); [U]::rest(0.6) }
 } }
 Start-Process app/DockDesk.exe; [U]::rest(2); [U]::place('DockDesk', 570, 216, 780, 700); [U]::rest(1)

@@ -2910,6 +2910,11 @@ impl Dock {
             (0..cx.cfg.docks.len()).filter(|i| *i != cx.cfg.at).map(|i| e(&cx.cfg.dock(i).title, "", Cmd::ToDock(k.into(), i))).collect()
         };
         let mut m = vec![];
+        let place = match self.hot {
+            Hit::Chip(_) => 2,
+            Hit::Item(_) | Hit::Kid(_) | Hit::Name | Hit::Panel => 1,
+            _ => 0,
+        };
         match self.hot.clone() {
             Hit::Out => {
                 let p = crate::mouse();
@@ -3039,12 +3044,20 @@ impl Dock {
                 ];
                 let show = show.into_iter().filter(|q| !(snap && q.1 == Fit)).map(|(n, f, on)| e(n, "", Cmd::Flag(f)).flip(on)).collect();
                 m.push(e("View", "\u{E7B3}", Cmd::Nothing).kids(show));
+                let (mut l, more) = (crate::items::trim(c, place, m), crate::items::more(c));
+                if !more.is_empty() {
+                    l.push(Entry::line());
+                    l.extend(more);
+                    l.push(Entry::line());
+                }
+                m = l;
             }
         }
         m.push(e("Settings", "\u{E713}", Cmd::Settings));
         m.push(Entry::line());
         m.push(e("Quit DockDesk", "\u{E7E8}", Cmd::Quit));
-        m
+        // what was added is only in the menu of a dock, under names of its own there
+        crate::items::trim(&cx.cfg, place, m)
     }
 
     // --- every frame

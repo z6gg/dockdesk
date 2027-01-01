@@ -7,6 +7,7 @@ mod dock;
 mod drag;
 mod fall;
 mod gfx;
+mod items;
 mod keys;
 mod menu;
 mod morph;
@@ -108,6 +109,57 @@ pub enum Flag {
     Mini,
     MiniHover,
     Grid,
+    NameRow,
+    NameLow,
+    Tips,
+    Single,
+    Shake,
+    MiniClick,
+    ExtOpen,
+    MiniMatch,
+    Sizing,
+    SizeSnap,
+    Side,
+    SideOne,
+    EdgeSnap,
+    Roam,
+    LineOwn,
+    Accent,
+    AccentWin,
+    Plain,
+    PlainTasks,
+    Intro,
+    Auto,
+    Updates,
+    SysTasks,
+}
+
+// a setting with a few names to choose from
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pick {
+    NameBack,
+    MiniGrid,
+    Intro,
+    Tasks,
+}
+
+impl Pick {
+    fn of(self, c: &mut Cfg) -> &mut usize {
+        match self {
+            Pick::NameBack => &mut c.name_back,
+            Pick::MiniGrid => &mut c.d.mini_grid,
+            Pick::Intro => &mut c.kind,
+            Pick::Tasks => &mut c.tasks_mode,
+        }
+    }
+    fn get(self, c: &Cfg) -> usize {
+        match self {
+            Pick::NameBack => c.name_back,
+            Pick::MiniGrid => c.d.mini_grid,
+            Pick::Intro => c.kind,
+            Pick::Tasks => c.tasks_mode,
+        }
+    }
 }
 
 impl Flag {
@@ -124,6 +176,29 @@ impl Flag {
             Flag::MiniHover => c.hover(),
             Flag::Desk => c.desk,
             Flag::Grid => c.grid_on,
+            Flag::NameRow => c.name_row,
+            Flag::NameLow => c.name_low,
+            Flag::Tips => c.tips,
+            Flag::Single => c.single,
+            Flag::Shake => c.shake,
+            Flag::MiniClick => c.mini_click,
+            Flag::ExtOpen => c.ext_open,
+            Flag::MiniMatch => c.mini_match,
+            Flag::Sizing => c.sizing,
+            Flag::SizeSnap => c.size_snap,
+            Flag::Side => c.side,
+            Flag::SideOne => c.side_one,
+            Flag::EdgeSnap => c.edge_snap,
+            Flag::Roam => c.look().roam,
+            Flag::LineOwn => c.look().line_own,
+            Flag::Accent => c.acc_on,
+            Flag::AccentWin => c.acc_win,
+            Flag::Plain => c.plain,
+            Flag::PlainTasks => c.plain_tasks,
+            Flag::Intro => c.intro,
+            Flag::Auto => c.auto,
+            Flag::Updates => c.updates,
+            Flag::SysTasks => !c.own_tasks,
         }
     }
     // only for this dock, but for the mode
@@ -140,6 +215,35 @@ impl Flag {
             Flag::MiniHover => c.d.hover = Some(on),
             Flag::Desk => c.desk = on,
             Flag::Grid => c.grid_on = on,
+            Flag::NameRow => c.name_row = on,
+            Flag::NameLow => c.name_low = on,
+            Flag::Tips => c.tips = on,
+            Flag::Single => c.single = on,
+            Flag::Shake => c.shake = on,
+            Flag::MiniClick => c.mini_click = on,
+            Flag::ExtOpen => c.ext_open = on,
+            Flag::MiniMatch => c.mini_match = on,
+            Flag::Sizing => c.sizing = on,
+            Flag::SizeSnap => c.size_snap = on,
+            Flag::Side => c.side = on,
+            Flag::SideOne => c.side_one = on,
+            Flag::EdgeSnap => {
+                c.edge_snap = on;
+                c.edges();
+            }
+            Flag::Roam => c.looks[c.mode].roam = on,
+            Flag::LineOwn => c.looks[c.mode].line_own = on,
+            Flag::Accent => c.acc_on = on,
+            Flag::AccentWin => c.acc_win = on,
+            Flag::Plain => c.plain = on,
+            Flag::PlainTasks => c.plain_tasks = on,
+            Flag::Intro => c.intro = on,
+            Flag::Auto => {
+                c.auto = on;
+                desk::autostart(on);
+            }
+            Flag::Updates => c.updates = on,
+            Flag::SysTasks => c.own_tasks = !on,
         }
     }
 }
@@ -216,6 +320,7 @@ pub enum Cmd {
     Eject(String),
     Wear(usize),
     Flag(Flag),
+    Choose(Pick, usize),
     Mode(usize),
     Mini(usize),
     // how the task manager is: whole, floating or an island; and opens it from there
@@ -1513,7 +1618,7 @@ impl App {
                     if !self.docks[i].chose() {
                         self.unselect();
                     } else if self.chosen().len() > 1 {
-                        let m = self.bunch();
+                        let m = items::trim(&self.cx.cfg, 1, self.bunch());
                         return self.popup(m);
                     }
                 }
@@ -2269,6 +2374,11 @@ impl App {
                 let on = !f.get(&cx.cfg);
                 f.set(&mut cx.cfg, on);
                 self.run(Cmd::Changed);
+            }
+            Cmd::Choose(p, i) => {
+                *p.of(&mut cx.cfg) = i;
+                self.run(if p == Pick::Intro { Cmd::Replay } else { Cmd::Changed });
+                self.cx.dirty = true;
             }
             Cmd::Many(f) => {
                 let l = self.picks();

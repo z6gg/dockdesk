@@ -15,7 +15,7 @@ $d = $conf.docks[0]; $d.mini = $true; $d.mini_size = 64
 foreach ($m in @(@('float', 0, 960, 420, 1180, 700), @('ext', 1, 960, 1078, 1180, 700), @('isle', 2, 960, 2, 1180, 400))) {
     $d.mini_mode = $m[1]; $d.mini_at = @($m[2], $m[3])
     [U]::to($m[4], $m[5], 0.1); fresh
-    $y = [Math]::Min([Math]::Max($m[3], 34), 1040)
+    $y = [Math]::Min([Math]::Max($m[3], 34), 990)
     mark $m[0]; [U]::rest(0.4)
     [U]::to($m[2], $y, 0.7); [U]::rest(0.15); [U]::click(); [U]::rest(1.0); shot $m[0]; [U]::rest(0.6)
     [U]::to($m[4], $m[5], 0.6); [U]::click(); [U]::rest(1.2)

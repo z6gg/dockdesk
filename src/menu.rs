@@ -14,16 +14,16 @@ const PAD: f32 = 6.0;
 
 #[derive(Clone)]
 pub struct Entry {
-    label: String,
+    pub label: String,
     glyph: &'static str,
     cmd: Cmd,
-    kids: Vec<Entry>,
+    pub kids: Vec<Entry>,
     tick: bool,
     // a switch, or one of several to choose from: the menu stays open
     flip: bool,
     one: bool,
     red: bool,
-    sep: bool,
+    pub sep: bool,
 }
 
 impl Entry {
