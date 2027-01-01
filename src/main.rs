@@ -136,28 +136,28 @@ pub enum Flag {
 
 // a setting with a few names to choose from
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pick {
+pub enum Choice {
     NameBack,
     MiniGrid,
     Intro,
     Tasks,
 }
 
-impl Pick {
+impl Choice {
     fn of(self, c: &mut Cfg) -> &mut usize {
         match self {
-            Pick::NameBack => &mut c.name_back,
-            Pick::MiniGrid => &mut c.d.mini_grid,
-            Pick::Intro => &mut c.kind,
-            Pick::Tasks => &mut c.tasks_mode,
+            Choice::NameBack => &mut c.name_back,
+            Choice::MiniGrid => &mut c.d.mini_grid,
+            Choice::Intro => &mut c.kind,
+            Choice::Tasks => &mut c.tasks_mode,
         }
     }
     fn get(self, c: &Cfg) -> usize {
         match self {
-            Pick::NameBack => c.name_back,
-            Pick::MiniGrid => c.d.mini_grid,
-            Pick::Intro => c.kind,
-            Pick::Tasks => c.tasks_mode,
+            Choice::NameBack => c.name_back,
+            Choice::MiniGrid => c.d.mini_grid,
+            Choice::Intro => c.kind,
+            Choice::Tasks => c.tasks_mode,
         }
     }
 }
@@ -320,7 +320,7 @@ pub enum Cmd {
     Eject(String),
     Wear(usize),
     Flag(Flag),
-    Choose(Pick, usize),
+    Choose(Choice, usize),
     Mode(usize),
     Mini(usize),
     // how the task manager is: whole, floating or an island; and opens it from there
@@ -2377,7 +2377,7 @@ impl App {
             }
             Cmd::Choose(p, i) => {
                 *p.of(&mut cx.cfg) = i;
-                self.run(if p == Pick::Intro { Cmd::Replay } else { Cmd::Changed });
+                self.run(if p == Choice::Intro { Cmd::Replay } else { Cmd::Changed });
                 self.cx.dirty = true;
             }
             Cmd::Many(f) => {

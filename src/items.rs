@@ -1,7 +1,7 @@
 // what can be in the menus of a right-click, and what of it is
 use crate::cfg::Cfg;
 use crate::menu::Entry;
-use crate::{dock, Cmd, Flag, Pick};
+use crate::{dock, Choice, Cmd, Flag};
 
 pub const PLACES: [&str; 3] = ["dock", "icon", "tab"];
 // what each of them has until it's taken out: the name, and what it's for where that isn't clear
@@ -67,7 +67,7 @@ pub const HAS: [&[(&str, &str)]; 3] = [
 // switches and choices out of the settings, for the menu of a dock
 pub enum What {
     On(Flag),
-    One(Pick, &'static [&'static str]),
+    One(Choice, &'static [&'static str]),
 }
 use What::{On, One};
 pub const MORE: [(&str, &str, &[(&str, What)]); 4] = [
@@ -78,7 +78,7 @@ pub const MORE: [(&str, &str, &[(&str, What)]); 4] = [
             ("Auto-Hide Tabs", On(Flag::TabsHide)),
             ("Name Beside Tabs", On(Flag::NameRow)),
             ("Name Below Icons", On(Flag::NameLow)),
-            ("Name Background", One(Pick::NameBack, &["Full", "None", "Only The Name"])),
+            ("Name Background", One(Choice::NameBack, &["Full", "None", "Only The Name"])),
             ("Names On Hover", On(Flag::Tips)),
             ("Single-Click Open", On(Flag::Single)),
             ("Shake To Drop Icons", On(Flag::Shake)),
@@ -86,7 +86,7 @@ pub const MORE: [(&str, &str, &[(&str, What)]); 4] = [
             ("Launch From Preview", On(Flag::MiniClick)),
             ("Extend When Open", On(Flag::ExtOpen)),
             ("Match Dock Length", On(Flag::MiniMatch)),
-            ("Button Icons", One(Pick::MiniGrid, &["By Size", "2 x 2", "3 x 3"])),
+            ("Button Icons", One(Choice::MiniGrid, &["By Size", "2 x 2", "3 x 3"])),
         ],
     ),
     (
@@ -111,7 +111,7 @@ pub const MORE: [(&str, &str, &[(&str, What)]); 4] = [
             ("Easy To Read Settings", On(Flag::Plain)),
             ("Easy To Read Task Manager", On(Flag::PlainTasks)),
             ("Start Animation", On(Flag::Intro)),
-            ("Animation", One(Pick::Intro, &dock::INTROS)),
+            ("Animation", One(Choice::Intro, &dock::INTROS)),
         ],
     ),
     (
@@ -121,7 +121,7 @@ pub const MORE: [(&str, &str, &[(&str, What)]); 4] = [
             ("Start With Windows", On(Flag::Auto)),
             ("Auto-Check Updates", On(Flag::Updates)),
             ("Windows Task Manager", On(Flag::SysTasks)),
-            ("Task Manager Style", One(Pick::Tasks, &crate::tasks::STYLES)),
+            ("Task Manager Style", One(Choice::Tasks, &crate::tasks::STYLES)),
         ],
     ),
 ];
