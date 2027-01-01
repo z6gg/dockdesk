@@ -254,7 +254,7 @@ pub struct Prof {
 }
 
 // what a profile keeps
-const STYLE: [&str; 20] = [
+const STYLE: [&str; 22] = [
     "icon",
     "gap",
     "pad",
@@ -274,6 +274,8 @@ const STYLE: [&str; 20] = [
     "name_round",
     "name_row",
     "name_low",
+    "name_near",
+    "name_edge",
     "tab_k",
 ];
 
@@ -379,6 +381,9 @@ pub struct Cfg {
     // beside the tabs instead of above them; and below the icons, for a minidock that opens from the top edge
     pub name_row: bool,
     pub name_low: bool,
+    // the space on the side of the icons, and on the other
+    pub name_near: f32,
+    pub name_edge: f32,
     // how big the tabs are
     pub tab_k: f32,
 }
@@ -453,6 +458,8 @@ impl Default for Cfg {
             name_round: 10.0,
             name_row: false,
             name_low: false,
+            name_near: 9.0,
+            name_edge: 9.0,
             tab_k: 1.0,
         }
     }

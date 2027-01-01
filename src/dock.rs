@@ -199,6 +199,8 @@ pub struct Dock {
     out: Sp,
     name_w: Sp,
     name_x: Sp,
+    // the space beside the name, towards the icons and the other way
+    air: [Sp; 2],
     tabs: Sp,
     scroll: Sp,
     // it scrolls sideways
@@ -408,6 +410,7 @@ impl Dock {
             out: Sp::at((cx.cfg.name_back != FULL) as u8 as f32),
             name_w: z,
             name_x: Sp::at(cx.cfg.name_x),
+            air: [Sp::at(cx.cfg.name_near), Sp::at(cx.cfg.name_edge)],
             tabs: z,
             scroll: z,
             side: false,
@@ -682,7 +685,16 @@ impl Dock {
 
     // the height it takes
     fn cap(&self, cx: &Cx) -> f32 {
-        self.px(cx.cfg.name_size + 18.0)
+        self.px(cx.cfg.name_size + cx.cfg.name_near + cx.cfg.name_edge)
+    }
+    // and while that changes
+    fn cap_now(&self, cx: &Cx) -> f32 {
+        let v = cx.cfg.name_size + self.air[0].x + self.air[1].x;
+        if self.air.iter().all(|a| a.rest()) {
+            self.px(v)
+        } else {
+            v
+        }
     }
     fn name_wide(&self, cx: &Cx) -> f32 {
         cx.g.width(&self.title_text(cx), cx.cfg.name_size, 600).min(420.0) + 24.0
@@ -694,7 +706,7 @@ impl Dock {
     // the part of the dock that has a background
     fn plate(&self, cx: &Cx) -> R {
         let d = self.rect();
-        let up = (self.cap(cx) * self.title.x * self.out.x).clamp(0.0, d.h - 1.0);
+        let up = (self.cap_now(cx) * self.title.x * self.out.x).clamp(0.0, d.h - 1.0);
         r(d.x, d.y + up, d.w, d.h - up)
     }
     // below the icons, when it opens down from the top edge of the screen
@@ -712,25 +724,27 @@ impl Dock {
         all + self.name_wide(cx) + 4.0 <= w - 2.0 * self.pads(cx)
     }
     fn row_box(&self, cx: &Cx) -> R {
-        let (d, p, w, h) = (self.rect(), self.pads(cx), self.name_wide(cx), self.cap(cx));
-        r(d.right() - p - w, d.y + p + 6.0 + (self.chip(cx) - h) / 2.0, w, h)
+        let (d, p, w, h) = (self.rect(), self.pads(cx), self.name_wide(cx), cx.cfg.name_size + 18.0);
+        r(d.right() - p - w, d.y + p + self.air[1].x - 3.0 + (self.chip(cx) - h) / 2.0, w, h)
     }
     fn title_box(&self, cx: &Cx) -> R {
         blend(self.line_box(cx), self.row_box(cx), self.row.x)
     }
     fn line_box(&self, cx: &Cx) -> R {
         let (d, p) = (self.rect(), self.pads(cx));
-        let y = mix(d.y + p * (1.0 - self.out.x), d.bottom() - p - self.cap(cx), self.under.x);
+        let y = mix(d.y + p * (1.0 - self.out.x), d.bottom() - p - self.cap_now(cx), self.under.x);
         if self.back(cx) == FULL {
-            return r(d.x + p + 8.0, y, d.w - 2.0 * p - 16.0, self.cap(cx));
+            return r(d.x + p + 8.0, y, d.w - 2.0 * p - 16.0, self.cap_now(cx));
         }
         let e = self.inset(cx).min(d.w * 0.3);
         let w = self.name_w.x.min(d.w - 2.0 * e).max(1.0);
-        r(d.x + (d.w - w) * self.name_x.x, y, w, self.cap(cx))
+        r(d.x + (d.w - w) * self.name_x.x, y, w, self.cap_now(cx))
     }
     // the part of that the letters are in: on the full background they can be anywhere along the top
     fn title_spot(&self, cx: &Cx) -> R {
-        let q = self.line_box(cx);
+        let mut q = self.line_box(cx);
+        // the letters are in the middle only when both spaces are the same
+        q.y += (self.air[1].x - self.air[0].x) / 2.0 * (1.0 - 2.0 * self.under.x);
         if self.back(cx) != FULL {
             return q.grow(-6.0);
         }
@@ -839,6 +853,10 @@ impl Dock {
         let above = c.d.title_on && !row && base == 0.0;
         if above {
             top += self.cap(cx);
+        }
+        // beside the tabs the same space goes around both
+        if row {
+            top += c.name_near + c.name_edge - 18.0;
         }
         if self.tabs_there(cx) {
             top += self.chip_rects(cx, w).1 + 8.0 + if above { 0.0 } else { 4.0 };
@@ -2140,7 +2158,12 @@ impl Dock {
     fn chip_box(&self, cx: &Cx, i: usize) -> R {
         let (d, p) = (self.rect(), self.pads(cx));
         let c = &self.chips[i];
-        r(d.x + p + c.x.x, d.y + p + 2.0 + self.cap(cx) * self.above.x + 4.0 * (1.0 - self.above.x) + c.y.x, c.w.x, self.chip(cx))
+        r(
+            d.x + p + c.x.x,
+            d.y + p + 2.0 + self.cap_now(cx) * self.above.x + 4.0 * (1.0 - self.above.x) + (self.air[1].x - 9.0) * self.row.x + c.y.x,
+            c.w.x,
+            self.chip(cx),
+        )
     }
 
     pub fn at(&self, cx: &Cx, mx: f32, my: f32) -> Hit {
@@ -3154,6 +3177,8 @@ impl Dock {
             self.name_w.set(self.name_w.to);
         }
         self.name_x.to = cx.cfg.name_x.clamp(0.0, 1.0);
+        (self.air[0].to, self.air[1].to) = (cx.cfg.name_near, cx.cfg.name_edge);
+        mv |= self.air[0].step(dt, 19.0) | self.air[1].step(dt, 19.0);
         mv |= self.out.step(dt, 20.0) | self.name_w.step(dt, 40.0) | self.name_x.step(dt, 40.0);
         mv |= self.above.step(dt, 19.0) | self.row.step(dt, 19.0) | self.under.step(dt, 19.0);
         mv |= self.title.step(dt, 20.0) | self.tabs.step(dt, 22.0) | self.scroll.step(dt, 20.0) | self.vis.step(dt, slow);
@@ -3592,7 +3617,7 @@ impl Dock {
             let k = c.name_round.min(self.cap(cx));
             let up = up * late;
             // past the round corner too: at the very side the two share one straight edge
-            (r(q.x + side, cur.y - up, q.w, up + (k + round.max(14.0)).min(cur.h)), mix(k.max(round), k, (up / self.cap(cx).max(1.0)).clamp(0.0, 1.0)), up.min(12.0))
+            (r(q.x + side, cur.y - up, q.w, up + (k + round.max(14.0)).min(cur.h)), mix(k.max(round), k, (up / self.cap_now(cx).max(1.0)).clamp(0.0, 1.0)), up.min(12.0))
         });
         g.cut.set(self.hidden(cx, &cur));
         g.hang.set(self.hang(cx));
@@ -3704,7 +3729,8 @@ impl Dock {
                 let q = self.title_spot(cx);
                 let ink = if bare { tone(sun, p.text) } else { p.text };
                 let p = Pal { text: ink, ..p };
-                let q = r(q.x, q.mid().1 - self.cap(cx) / 2.0, q.w, self.cap(cx));
+                let h = c.name_size + 18.0;
+                let q = r(q.x, q.mid().1 - h / 2.0, q.w, h);
                 match &mut edit {
                     Some((What::Title, e)) => e.draw(&g, q, Al::M, &p, dt),
                     _ => {

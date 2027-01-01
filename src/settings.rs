@@ -552,6 +552,8 @@ impl Settings {
                                 k.ch |= k.u.field(&g, p, id("name"), r(b.right() - w, b.y + 6.0, w, 32.0), &mut c.d.title, "Desktop");
                             }
                             k.slide("Name Size", &mut c.name_size, 10.0, 30.0, 14.0, 1.0, px);
+                            k.slide("Name To Icons", &mut c.name_near, 0.0, 60.0, 9.0, 1.0, px);
+                            k.slide("Name To Edge", &mut c.name_edge, 0.0, 60.0, 9.0, 1.0, px);
                             k.slide("Name Position", &mut c.name_x, 0.0, 1.0, 0.5, 0.01, spot);
                             let tabs = c.d.tabs_on;
                             k.toggle_if(
