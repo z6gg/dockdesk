@@ -61,6 +61,7 @@ Shrink any dock to a small button that opens on a click or on hover, and closes 
 - **Search by typing.** Point at a dock and type. Enter opens the first match.
 - **Tabs and groups.** Drop an icon on another one to make a group.
 - **Desktop Mode.** Icons stay on the desktop, and only the ones you choose go into docks.
+- **Colors from the wallpaper.** The accent is picked with Material You, like [matugen](https://github.com/InioX/matugen) does, or comes from Windows, or is your own.
 - **Your own menus.** Pick what a right-click shows, and add any setting to it.
 - **Snapping.** Docks line up with a grid, the screen's edges or whole rows of icons.
 - **Undo.** Ctrl + Alt + Z takes back the last change to your docks.

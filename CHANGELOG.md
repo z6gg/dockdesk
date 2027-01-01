@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0
+
+### New
+- **Accent Color From.** Wallpaper, Windows or Custom, in Settings > Appearance > Colors, and for the context menu too.
+
+### Better
+- **Colors from your wallpaper.** The accent is now picked with Material You, as matugen and Android do it. It's lighter on a dark wallpaper and darker on a light one, stays white or black on one without colors, and fades over with a new wallpaper. This is the default, Windows' own accent is still there to choose.
+- **Selection and drop marks use it too.** They always had Windows' accent before.
+
 ## 1.7.0
 
 ### New

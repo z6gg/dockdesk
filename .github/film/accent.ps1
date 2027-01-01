@@ -11,7 +11,7 @@ function paint($n, $a, $b, $dot) {
 paint forest '#0e1f14' '#3d6b45' '#c8d8a0'; paint night '#050608' '#101318' '#d0452c'; paint sand '#f3e6cf' '#e0b98a' '#7a4a2a'; paint grey '#202020' '#707070' '#c0c0c0'; paint snow '#ffffff' '#dfe9f2' '#8fb7d6'
 $conf.intro = $false; $conf.acc_on = $true; $conf.docks[1].mini = $false
 Get-Process DockDesk -ErrorAction Ignore | Stop-Process -Force
-function fresh { Get-Process DockDesk -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1; [IO.File]::WriteAllText("$env:APPDATA\DockDesk\config.json", ($conf | ConvertTo-Json -Depth 9)); Start-Process app/DockDesk.exe -ArgumentList '--again'; Start-Sleep 5; Start-Process app/DockDesk.exe; Start-Sleep 2; [U]::place('DockDesk', 1040, 240, 780, 700); [U]::rest(1); [U]::to(1170, 254, 0.2); [U]::click(); [U]::type('accent'); [U]::rest(1) }
+function fresh { Get-Process DockDesk -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1; [IO.File]::WriteAllText("$env:APPDATA\DockDesk\config.json", ($conf | ConvertTo-Json -Depth 9)); Start-Process app/DockDesk.exe -ArgumentList '--again'; Start-Sleep 5; Start-Process app/DockDesk.exe; Start-Sleep 2; [U]::place('DockDesk', 1040, 240, 780, 700); [U]::rest(1); [U]::to(1140, 306, 0.2); [U]::click(); [U]::type('accent'); [U]::rest(1) }
 fresh; shot wall
 foreach ($n in 'forest', 'night', 'sand', 'grey', 'snow') { [U]::wall("$pwd\film\$n.bmp"); Start-Sleep 5; shot $n }
 [U]::wall((Resolve-Path .github/film/wall.jpg).Path); Start-Sleep 4
